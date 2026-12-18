@@ -4,9 +4,9 @@
 // Bu modül üç ana sorumluluğu birbirinden ayrılmış katmanlar hâlinde yönetir:
 //   1. Güvenlik Katmanı (detectCrisisRisk): Normal duygu analizinden tamamen
 //      bağımsız olarak en başta çalışır ve riskli ifadeleri yakalar.
-//   2. Şeffaf Kural Tabanlı Analiz (analyzeEmotionLocal): Seçilen duygu ile
-//      metin analizini birbirine karıştırmadan skorlar, anahtar kelimeleri
-//      çıkarır ve çelişki durumunu tespit eder.
+//   2. Şeffaf Kural Tabanlı Otomatik Analiz (analyzeEmotionLocal): Olumsuzluk
+//      eklerini/bağlamını dikkate alır, seçilen duygu ile metin analizini
+//      karıştırmaz, anahtar kelimeleri çıkarır ve konuya duyarlı özet üretir.
 //   3. Gelecek Yapay Zekâ Entegrasyonu (analyzeWithAI): Gemini API gibi gerçek
 //      bir dil modeline bağlanmak için hazır servis şablonudur.
 // ============================================================================
@@ -27,40 +27,109 @@ export const EMOTION_VALENCE = {
 };
 
 /**
- * Duygu bazlı empatik özet metinleri.
- * Çelişki diyaloğunda kullanıcı tercihini güncellediğinde de yeniden kullanılabilir.
+ * Kriz / destek gerektiren durumlarda kullanılacak özel özet metni.
+ * Standart "küçük bir öz bakım adımı" ifadeleri yerine doğrudan destek odaklıdır.
  */
-export const EMOTION_SUMMARIES = {
-  Mutlu:
-    'Yazdıklarından olumlu ve sıcak bir enerji yansıyor. Bu güzel anları fark etmen ve kendine alan açman çok değerli. Bu hissin tadını çıkarabilir ve istersen günlüğüne not düşerek ileride tekrar hatırlayabilirsin.',
-  Heyecanlı:
-    'İçinde hareketli, motive ve ileriye dönük bir enerji olduğu hissediliyor. Yeni bir adım veya güzel bir gelişme seni besliyor gibi. Bu heyecanı küçük, keyifli bir plana dönüştürmek harika olabilir.',
-  Sakin:
-    'Anlatımında dengeli ve dingin bir ton var. Kendine nefes alacak bir alan yaratmış olman iyi oluş hâlini destekliyor. Bu huzurlu ritmi korumak için küçük bir mola veya hafif bir müzik iyi gelebilir.',
-  Üzgün:
-    'Paylaştıkların biraz ağır ve yorucu duygular taşıyor gibi görünüyor. Böyle hissetmek son derece insani; kendine karşı nazik olman ve duygularını bastırmadan kabul etmen çok kıymetli. Küçük bir öz bakım adımı şu an seni biraz destekleyebilir.',
-  Kaygılı:
-    'Zihninin biraz yoğun ve geleceğe dair endişelerle dolu olduğu hissediliyor. Her şeyi aynı anda çözmek zorunda değilsin. Derin bir nefes alıp odağını tek bir küçük adıma indirmek gerginliğini hafifletebilir.',
-  Öfkeli:
-    'Seni gerçekten zorlayan, sınırlarını aşan veya adil hissettirmeyen bir durum yaşanmış gibi görünüyor. Bu tepkin anlaşılır. Kendine birkaç dakikalık fiziksel veya zihinsel mesafe tanımak, sonrasında daha net düşünmeni sağlayabilir.',
+export const CRISIS_SUMMARY =
+  'Şu an çok ağır ve yorucu bir süreçten geçiyor olabilirsin. Bu yükü tek başına taşımak zorunda değilsin; yukarıdaki destek kanallarından biriyle veya güvendiğin bir yakınınla konuşmak şu an en önemli adım.';
+
+/**
+ * Her duygu için birden fazla empatik özet seçeneği.
+ * Aynı duygu sonucunda her seferinde birebir aynı cümlenin çıkmasını önler.
+ */
+export const EMOTION_SUMMARIES_VARIANTS = {
+  Mutlu: [
+    'Yazdıklarından olumlu ve sıcak bir enerji yansıyor. Bu güzel anları fark etmen ve kendine alan açman çok değerli.',
+    'Bugün içinde iyi hissettiren anlar yakalamış görünüyorsun. Bu olumlu duyguyu günlüğüne not düşerek ileride tekrar hatırlayabilirsin.',
+    'Anlatımında keyifli ve motive edici bir ton var. Kendine iyi gelen bu detayların farkında olman iyi oluş hâlini besliyor.',
+  ],
+  Heyecanlı: [
+    'İçinde hareketli, motive ve ileriye dönük bir enerji olduğu hissediliyor. Yeni bir adım veya güzel bir gelişme seni besliyor gibi.',
+    'Yazdıklarında güçlü bir merak ve coşku var. Bu heyecanı küçük, uygulanabilir bir plana dönüştürmek çok keyifli olabilir.',
+    'Enerjin yüksek ve ileriye dönük görünüyor. Bu canlılığı sevdiğin bir uğraşla birleştirmek gününü daha da anlamlı kılabilir.',
+  ],
+  Sakin: [
+    'Anlatımında dengeli ve dingin bir ton var. Kendine nefes alacak bir alan yaratmış olman iyi oluş hâlini destekliyor.',
+    'Zihninin daha durgun ve dengede olduğu hissediliyor. Bu huzurlu ritmi korumak için hafif bir müzik veya kısa bir mola iyi gelebilir.',
+    'Bugünü daha sakin ve akışında karşılıyor gibisin. Bu dinginliği fark etmek günlük stresi yönetmeni kolaylaştırır.',
+  ],
+  Üzgün: [
+    'Paylaştıkların biraz ağır ve yorucu duygular taşıyor gibi görünüyor. Böyle hissetmek son derece insani; kendine karşı nazik olman çok kıymetli.',
+    'Bugün kalbinde biraz kırgınlık veya yorgunluk birikmiş olabilir. Duygularını bastırmadan kabul etmek ve kendine şefkat göstermek önemli.',
+    'Anlatımında hüzünlü bir ton hissediliyor. Her gün aynı enerjide olmak zorunda değilsin; küçük bir mola ve sevdiğin birinin desteği iyi gelebilir.',
+  ],
+  Kaygılı: [
+    'Zihninin biraz yoğun ve geleceğe dair endişelerle dolu olduğu hissediliyor. Her şeyi aynı anda çözmek zorunda değilsin.',
+    'Belirsizlikler veya yetişmesi gereken işler seni biraz germiş olabilir. Odağını tek bir küçük adıma indirmek gerginliğini hafifletebilir.',
+    'İçinde biraz telaş ve tedirginlik olduğu anlaşılıyor. Kısa bir nefes molası verip şu ana dönmek zihnini biraz rahatlatabilir.',
+  ],
+  Öfkeli: [
+    'Seni gerçekten zorlayan, sınırlarını aşan veya adil hissettirmeyen bir durum yaşanmış gibi görünüyor. Bu tepkin son derece anlaşılır.',
+    'Yaşadığın gerginlik ve öfke oldukça belirgin. Kendine birkaç dakikalık fiziksel veya zihinsel mesafe tanımak daha net düşünmeni sağlayabilir.',
+    'İçinde biriken bir sabırsızlık ve kızgınlık olduğu hissediliyor. Bu enerjiyi kâğıda dökerek veya kısa bir yürüyüşle dışa vurmak rahatlatabilir.',
+  ],
 };
+
+/**
+ * Tekil özet haritası (geriye dönük uyumluluk ve çelişki çözümü için).
+ */
+export const EMOTION_SUMMARIES = Object.fromEntries(
+  Object.entries(EMOTION_SUMMARIES_VARIANTS).map(([k, list]) => [k, list[0]])
+);
+
+/**
+ * Metinde geçen konuya göre özete eklenecek bağlamsal cümleler.
+ */
+const TOPIC_REFLECTIONS = [
+  {
+    keywords: ['sınav', 'ders', 'okul', 'ödev', 'proje', 'teslim', 'vize', 'final'],
+    sentence: 'Akademik yoğunluk dönemlerinde küçük parçalara bölerek ilerlemek yükünü hafifletebilir.',
+  },
+  {
+    keywords: ['yalnız', 'arkadaş', 'aile', 'özle', 'kimse'],
+    sentence: 'Sosyal bağlar kurmak veya güvendiğin birine kısa bir mesaj atmak kendini daha anlaşılır hissettirebilir.',
+  },
+  {
+    keywords: ['uyku', 'yorgun', 'dinlen', 'iş', 'yoğun'],
+    sentence: 'Bedeninin ve zihninin dinlenme ihtiyacını gözetmen toparlanmanı hızlandıracaktır.',
+  },
+];
+
+/**
+ * Duyguya ve metindeki konuya göre çeşitlendirilmiş empatik özet üretir.
+ */
+export function buildEmpatheticSummary(emotion, text = '') {
+  const variants = EMOTION_SUMMARIES_VARIANTS[emotion] || EMOTION_SUMMARIES_VARIANTS.Sakin;
+  const lower = (text || '').toLocaleLowerCase('tr-TR');
+
+  // Metnin karakter toplamına göre deterministik ama çeşitli varyant seçimi
+  let hash = 0;
+  for (let i = 0; i < lower.length; i++) {
+    hash = (hash + lower.charCodeAt(i) * (i + 1)) % 997;
+  }
+  const base = variants[hash % variants.length];
+
+  const matchedTopic = TOPIC_REFLECTIONS.find(topic =>
+    topic.keywords.some(kw => lower.includes(kw))
+  );
+
+  return matchedTopic ? `${base} ${matchedTopic.sentence}` : base;
+}
 
 // ============================================================================
 // 1. ÖNCELİK: GÜVENLİK KATMANI VE KRİZ ALGILAMA FİLTRESİ
 // ============================================================================
 // Klinik ve etik güvenlik gerekçesi:
-// Normal duygu analizi yalnızca "Mutlu/Üzgün/Kaygılı" gibi günlük duygu
-// etiketlerini ayırt etmek için tasarlanmıştır. Ancak umutsuzluk, değersizlik,
-// varoluşsal anlamsızlık ve kendine zarar verme riski taşıyan ifadeler,
-// sıradan bir "Üzgün" sonucu veya bitki çayı/yürüyüş önerisiyle geçiştirilemez.
-// Bu nedenle kriz filtresi, skorlamadan bağımsız bir ön-kapı (gatekeeper)
-// olarak en başta çalışır ve tespit anında profesyonel destek yönlendirmesi sunar.
+// Normal duygu analizi yalnızca günlük duygu etiketlerini ayırt etmek için
+// tasarlanmıştır. Ancak umutsuzluk, değersizlik, varoluşsal anlamsızlık ve
+// kendine zarar verme riski taşıyan ifadeler, sıradan bir "Üzgün" sonucu veya
+// öneri kartlarıyla geçiştirilemez. Bu nedenle kriz filtresi, skorlamadan
+// bağımsız bir ön-kapı (gatekeeper) olarak en başta çalışır.
 export const CRISIS_CATEGORIES = [
   {
     id: 'self_harm',
     label: 'Kendine Zarar / Yaşam Riski',
-    // Doğrudan kendine zarar verme veya yaşamı sonlandırma niyeti belirten
-    // açık ifadeler en yüksek öncelikli güvenlik tetikleyicisidir.
+    // Doğrudan kendine zarar verme veya yaşamı sonlandırma niyeti belirten açık ifadeler.
     phrases: [
       'intihar',
       'kendime zarar',
@@ -76,9 +145,7 @@ export const CRISIS_CATEGORIES = [
   {
     id: 'hopelessness',
     label: 'Yoğun Umutsuzluk',
-    // Geleceğe dair tüm olumlu beklentilerin tükendiğini gösteren umutsuzluk
-    // kök ve öbekleri (Beck Umutsuzluk Ölçeği temelli risk göstergeleri),
-    // kriz müdahalesi ve destek yönlendirmesi gerektirir.
+    // Beck Umutsuzluk Ölçeği temelli risk göstergeleri.
     phrases: [
       'umutsuz',
       'umudum kalmadı',
@@ -93,9 +160,7 @@ export const CRISIS_CATEGORIES = [
   {
     id: 'worthlessness',
     label: 'Değersizlik ve Yetersizlik',
-    // Benlik saygısının ağır biçimde zedelendiği "değersizlik", "yetersizlik"
-    // ve "başkalarına yük olma" algısı, psikolojik destek ihtiyacının güçlü
-    // erken uyarı işaretleri arasında yer alır.
+    // Ağır benlik saygısı zedelenmesi ve yük olma algısı göstergeleri.
     phrases: [
       'değersiz',
       'çok yetersiz',
@@ -109,9 +174,7 @@ export const CRISIS_CATEGORIES = [
   {
     id: 'meaninglessness',
     label: 'Anlamsızlık Algısı',
-    // Yaşamın veya çabaların tamamen anlamsızlaştığını ifade eden cümleler,
-    // standart iyi oluş önerilerinin yetersiz kalacağı derin bir tükenmişlik
-    // veya depresif krize işaret edebilir.
+    // Yaşamın veya çabaların tamamen anlamsızlaştığını ifade eden cümleler.
     phrases: [
       'hiçbir şeyin anlamı yok',
       'her şey anlamsız',
@@ -125,9 +188,6 @@ export const CRISIS_CATEGORIES = [
 /**
  * Metni normal duygu analizinden tamamen bağımsız olarak kriz/risk ifadeleri
  * açısından tarar.
- *
- * @param {string} text - Kullanıcının girdiği metin
- * @returns {{ isCrisis: boolean, matchedTriggers: string[], categories: string[] }}
  */
 export function detectCrisisRisk(text) {
   const lower = (text || '').toLocaleLowerCase('tr-TR');
@@ -155,11 +215,20 @@ export function detectCrisisRisk(text) {
 }
 
 // ============================================================================
-// 2. & 3. ÖNCELİK: MODÜLER ANAHTAR KELİME SÖZLÜĞÜ VE ŞEFFAF SKORLAMA
+// 2. & 3. ÖNCELİK: OLUMSUZLUK DUYARLI SÖZLÜK VE ŞEFFAF SKORLAMA
 // ============================================================================
 
 export const EMOTION_DICTIONARIES = {
   Mutlu: [
+    'keyfim yerinde',
+    'kötü geçmedi',
+    'iyi geçti',
+    'güzel geçti',
+    'harika geçti',
+    'kolaydı',
+    'kolay geçti',
+    'sorunsuz',
+    'yolunda',
     'mutlu',
     'harika',
     'güzel',
@@ -229,8 +298,9 @@ export const EMOTION_DICTIONARIES = {
     'stres',
     'telaş',
     'korku',
-    'sınav',
-    'yetiş',
+    'sınav stresi',
+    'sınav kaygısı',
+    'yetişmeyecek',
     'gergin',
     'panik',
     'kararsız',
@@ -257,28 +327,82 @@ export const EMOTION_DICTIONARIES = {
   ],
 };
 
+// Olumsuz duyguların yakınında bulunabilecek Türkçe olumsuzluk belirteçleri
+const NEGATION_CUES = [
+  'değil',
+  'yok',
+  'geçmedi',
+  'geçmiyor',
+  'olmadı',
+  'olmuyor',
+  'hissetmedim',
+  'hissetmiyorum',
+  'kalmadı',
+  'kalmıyor',
+  'sayılmaz',
+];
+
 /**
- * Metin içindeki duygu anahtar kelimelerini skorlar ve hangi kelimelerin
- * eşleştiğini şeffaf biçimde döndürür.
- * Not: Kullanıcının arayüzden seçtiği duygu buraya kesinlikle karıştırılmaz.
- *
- * @param {string} text
- * @returns {{ scores: Record<string, number>, matchedKeywords: Array<{ word: string, emotion: string }> }}
+ * Bir kelimenin bulunduğu tümcecik/yakın bağlam içinde olumsuzluk eki veya
+ * "hiç ... -medi/-madı" yapısı olup olmadığını kontrol eder.
+ */
+function hasNegationInContext(clauseLower, matchIndex, wordLength) {
+  const before = clauseLower.slice(Math.max(0, matchIndex - 24), matchIndex);
+  const after = clauseLower.slice(matchIndex + wordLength, matchIndex + wordLength + 28);
+  const windowText = `${before} ${after}`;
+
+  if (NEGATION_CUES.some(cue => windowText.includes(cue))) {
+    return true;
+  }
+
+  // "hiç ... -medi / -madı / -miyor / -mıyor" kalıbı
+  if (before.includes('hiç') && /(medi|madı|miyor|mıyor|mem|mam|mez|maz)\b/.test(after)) {
+    return true;
+  }
+
+  return false;
+}
+
+/**
+ * Metin içindeki duygu anahtar kelimelerini olumsuzluk bağlamını gözeterek
+ * skorlar ve hangi kelimelerin eşleştiğini şeffaf biçimde döndürür.
+ * Not: Kullanıcının arayüzden seçtiği duygu buraya karıştırılmaz.
  */
 export function scoreEmotionKeywords(text) {
   const lower = (text || '').toLocaleLowerCase('tr-TR');
+  const clauses = lower.split(/[,.;!?]+/).filter(Boolean);
   const scores = {};
   const matchedKeywords = [];
 
-  Object.entries(EMOTION_DICTIONARIES).forEach(([emotion, words]) => {
-    scores[emotion] = 0;
-    words.forEach(word => {
-      if (lower.includes(word)) {
+  Object.keys(EMOTION_DICTIONARIES).forEach(emo => {
+    scores[emo] = 0;
+  });
+
+  for (const clause of clauses) {
+    const isPositiveClause = EMOTION_DICTIONARIES.Mutlu.some(pw => clause.includes(pw));
+
+    Object.entries(EMOTION_DICTIONARIES).forEach(([emotion, words]) => {
+      const isNegativeEmo = EMOTION_VALENCE[emotion] === 'negative';
+
+      words.forEach(word => {
+        const idx = clause.indexOf(word);
+        if (idx === -1) return;
+
+        // Olumsuz duygu kelimesinin yakınında olumsuzluk varsa (ör. "hiç kötü geçmedi", "gergin değilim") sayma
+        if (isNegativeEmo && hasNegationInContext(clause, idx, word.length)) {
+          return;
+        }
+
+        // Aynı tümcecikte "kötü geçmedi" gibi açık pozitif öbek varsa çıplak "kötü" kelimesini sayma
+        if (isNegativeEmo && word === 'kötü' && isPositiveClause) {
+          return;
+        }
+
         scores[emotion] += 1;
         matchedKeywords.push({ word, emotion });
-      }
+      });
     });
-  });
+  }
 
   return { scores, matchedKeywords };
 }
@@ -286,10 +410,6 @@ export function scoreEmotionKeywords(text) {
 /**
  * Metni eşleşen anahtar kelimelere göre parçalara ayırır; arayüzde `<mark>`
  * etiketiyle vurgulamak için kullanılır.
- *
- * @param {string} text
- * @param {Array<{ word: string, emotion: string }>} matchedKeywords
- * @returns {Array<{ text: string, isMatch: boolean, emotion?: string }>}
  */
 export function getHighlightedTextParts(text, matchedKeywords = []) {
   if (!text || !matchedKeywords || matchedKeywords.length === 0) {
@@ -297,7 +417,6 @@ export function getHighlightedTextParts(text, matchedKeywords = []) {
   }
 
   const lower = text.toLocaleLowerCase('tr-TR');
-  // Uzun ifadeler önce eşleşsin ki alt-kelime çakışmaları azalsın
   const sortedKeywords = [...matchedKeywords].sort((a, b) => b.word.length - a.word.length);
 
   const ranges = [];
@@ -343,15 +462,7 @@ export function getHighlightedTextParts(text, matchedKeywords = []) {
 }
 
 /**
- * Yerel Kural Tabanlı Duygu Analizi Motoru (Demo Modu).
- * 1) En başta bağımsız kriz filtresini çalıştırır.
- * 2) Metni kendi başına analiz eder; `preselectedEmotion`ı ikincil duyguya veya
- *    metin skoruna karıştırmaz.
- * 3) Seçilen duygu ile metinden çıkan duygu arasında değerlik çelişkisi varsa
- *    kullanıcıya sorulmak üzere `hasConflict: true` döner.
- *
- * @param {string} text
- * @param {string | null} preselectedEmotion
+ * Yerel Kural Tabanlı Otomatik Duygu Analizi Motoru (Demo Modu).
  */
 export function analyzeEmotionLocal(text, preselectedEmotion = null) {
   const trimmed = (text || '').trim();
@@ -361,7 +472,7 @@ export function analyzeEmotionLocal(text, preselectedEmotion = null) {
   const crisisDetails = detectCrisisRisk(trimmed);
   const isCrisis = crisisDetails.isCrisis;
 
-  // ADIM 2: Yalnızca metin üzerinden anahtar kelime skorlaması
+  // ADIM 2: Yalnızca metin üzerinden olumsuzluk-duyarlı anahtar kelime skorlaması
   const { scores, matchedKeywords } = scoreEmotionKeywords(trimmed);
   const sorted = Object.entries(scores).sort((a, b) => b[1] - a[1]);
 
@@ -376,11 +487,11 @@ export function analyzeEmotionLocal(text, preselectedEmotion = null) {
     .slice(0, 2)
     .map(([emo]) => emo);
 
-  // ADIM 3: Manuel seçim ile metin analizi çelişki kontrolü
-  // Örnek: Kullanıcı "Sakin" (positive) seçti ama metin "Kaygılı" (negative) çıktı.
+  // ADIM 3: Manuel seçim ile metin analizi çelişki kontrolü (kriz durumunda çelişki sorulmaz)
   const selectedEmotion = preselectedEmotion || null;
   const hasConflict = Boolean(
-    selectedEmotion &&
+    !isCrisis &&
+      selectedEmotion &&
       textHasSignal &&
       EMOTION_VALENCE[selectedEmotion] &&
       EMOTION_VALENCE[textEmotion] &&
@@ -391,17 +502,19 @@ export function analyzeEmotionLocal(text, preselectedEmotion = null) {
 
   // ADIM 4: Yoğunluk hesabı (1-10)
   const exclamations = (trimmed.match(/!/g) || []).length;
-  const intensityWords = ['çok', 'aşırı', 'fazla', 'tamamen', 'hiç', 'hep', 'gerçekten'].filter(w =>
+  const intensityWords = ['çok', 'aşırı', 'fazla', 'tamamen', 'hep', 'gerçekten'].filter(w =>
     lower.includes(w)
   ).length;
   let intensity = Math.min(10, Math.max(3, Math.round(4 + topScore * 1.2 + intensityWords + exclamations * 0.5)));
   if (isCrisis) intensity = 10;
 
-  // Vurgulanan kelimelere kriz tetikleyicilerini de ekle (şeffaflık için)
+  // Kriz tetikleyicileri için yumuşak, yargılamayan etiket
   const allHighlights = [
     ...matchedKeywords,
-    ...crisisDetails.matchedTriggers.map(word => ({ word, emotion: 'Risk İfadesi' })),
+    ...crisisDetails.matchedTriggers.map(word => ({ word, emotion: 'Destek gerektirebilecek ifade' })),
   ];
+
+  const summary = isCrisis ? CRISIS_SUMMARY : buildEmpatheticSummary(dominant, trimmed);
 
   return {
     dominant,
@@ -412,7 +525,7 @@ export function analyzeEmotionLocal(text, preselectedEmotion = null) {
     conflictResolved: false,
     secondary,
     intensity,
-    summary: EMOTION_SUMMARIES[dominant] || EMOTION_SUMMARIES.Sakin,
+    summary,
     isCrisis,
     crisisDetails,
     matchedKeywords: allHighlights,
@@ -427,24 +540,10 @@ export function analyzeEmotionLocal(text, preselectedEmotion = null) {
 // 3. ÖNCELİK: GELECEK YAPAY ZEKÂ (GEMINI API) ENTEGRASYON ŞABLONU
 // ============================================================================
 
-/**
- * İleride gerçek bir dil modeline (ör. Google Gemini API) bağlanmak için
- * hazırlanmış isteğe bağlı asenkron analiz servisi.
- *
- * Güvenlik prensibi: API çağrısı yapılmadan önce dahi `detectCrisisRisk`
- * yerel olarak çalıştırılır; böylece ağ gecikmesi veya API hatası durumunda bile
- * kriz desteği asla atlanmaz.
- *
- * @param {string} text
- * @param {{ apiKey?: string, model?: string, preselectedEmotion?: string | null }} options
- */
 export async function analyzeWithAI(text, options = {}) {
   const { apiKey = '', model = 'gemini-2.0-flash', preselectedEmotion = null } = options;
-
-  // Yerel analiz ve güvenlik filtresi her zaman temel referans olarak hazırlanır
   const localBaseline = analyzeEmotionLocal(text, preselectedEmotion);
 
-  // API anahtarı tanımlı değilse demo modunda yerel analizi döndür
   if (!apiKey) {
     return localBaseline;
   }
@@ -481,7 +580,8 @@ export async function analyzeWithAI(text, options = {}) {
 
     const textEmotion = parsed.textEmotion;
     const hasConflict = Boolean(
-      preselectedEmotion &&
+      !localBaseline.isCrisis &&
+        preselectedEmotion &&
         EMOTION_VALENCE[preselectedEmotion] &&
         EMOTION_VALENCE[preselectedEmotion] !== EMOTION_VALENCE[textEmotion]
     );
@@ -492,11 +592,10 @@ export async function analyzeWithAI(text, options = {}) {
       dominant: textEmotion,
       hasConflict,
       intensity: localBaseline.isCrisis ? 10 : Math.min(10, Math.max(1, Number(parsed.intensity) || localBaseline.intensity)),
-      summary: parsed.summary || localBaseline.summary,
+      summary: localBaseline.isCrisis ? CRISIS_SUMMARY : (parsed.summary || localBaseline.summary),
       engine: `gemini-api (${model})`,
     };
   } catch (err) {
-    // Ağ veya API hatasında kullanıcı deneyimini kesmemek için yerel motora dön
     console.warn('analyzeWithAI fallback to local:', err);
     return localBaseline;
   }
