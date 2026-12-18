@@ -58,6 +58,8 @@ import {
 import {
   analyzeEmotionLocal,
   analyzeWithAI,
+  generateWeeklyInsightWithAI,
+  matchDiscoverQueryWithAI,
   getHighlightedTextParts,
   buildEmpatheticSummary,
   EMOTION_SUMMARIES,
@@ -499,6 +501,9 @@ export default function App() {
   const [homeText, setHomeText] = useState('');
   const [analysisResult, setAnalysisResult] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [isSuggestingJournal, setIsSuggestingJournal] = useState(false);
+  const [isMatchingDiscover, setIsMatchingDiscover] = useState(false);
+  const [discoverAIMatch, setDiscoverAIMatch] = useState(null);
 
   // Günlük formu & düzenleme
   const [editingEntryId, setEditingEntryId] = useState(null);
@@ -637,7 +642,7 @@ export default function App() {
   };
 
   // Hibrit duygu analizi tetikleme (Önce yerel kriz filtresi, ardından Gemini AI + yerel yedek)
-  const runAnalysis = async (textToAnalyze, preEmotion = null) => {
+  const runAnalysis = async (textToAnalyze, preEmotion = null, bypassCache = false) => {
     const trimmed = (textToAnalyze || '').trim();
     if (!trimmed) {
       addToast('Lütfen analiz için gününüzü anlatan birkaç cümle yazın.', 'error');
@@ -646,7 +651,7 @@ export default function App() {
     setIsAnalyzing(true);
     setActivePage('analyze');
     try {
-      const result = await analyzeWithAI(trimmed, { preselectedEmotion: preEmotion });
+      const result = await analyzeWithAI(trimmed, { preselectedEmotion: preEmotion, bypassCache });
       setAnalysisResult(result);
     } catch {
       const fallback = analyzeEmotionLocal(trimmed, preEmotion);
@@ -656,22 +661,74 @@ export default function App() {
     }
   };
 
-  // Analiz sonucunu günlüğe kaydet
+  // Analiz sonucunu günlüğe kaydet (AI önerdiği başlık ve etiketleri kullanır)
   const saveAnalysisToJournal = () => {
     if (!analysisResult) return;
     const isAI = analysisResult.engine && analysisResult.engine.startsWith('gemini-api');
+    const smartTitle =
+      analysisResult.suggestedTitle && analysisResult.suggestedTitle.trim()
+        ? analysisResult.suggestedTitle.trim()
+        : `${analysisResult.dominant} Bir Gün (${formatDateTR(getDaysAgo(0))})`;
+    const smartTags =
+      analysisResult.suggestedTags && analysisResult.suggestedTags.length > 0
+        ? analysisResult.suggestedTags
+        : ['analiz', analysisResult.dominant.toLocaleLowerCase('tr-TR')];
     const newEntry = {
       id: 'entry-' + Date.now(),
-      title: `${analysisResult.dominant} Bir Gün (${formatDateTR(getDaysAgo(0))})`,
+      title: smartTitle,
       date: getDaysAgo(0),
       emotion: analysisResult.dominant,
       intensity: analysisResult.intensity,
       text: analysisResult.originalText,
-      tags: ['analiz', analysisResult.dominant.toLocaleLowerCase('tr-TR')],
+      tags: smartTags,
       source: isAI ? 'Gemini AI Analizi' : 'Otomatik Analiz',
     };
     setEntries(prev => [newEntry, ...prev]);
     addToast('Analiz sonucu Duygu Günlüğüm’e kaydedildi!');
+  };
+
+  // Günlük formunda Gemini AI ile otomatik başlık, duygu ve etiket öner
+  const handleJournalAISuggest = async () => {
+    const trimmed = (journalForm.text || '').trim();
+    if (!trimmed) {
+      addToast('Önce günlük metnini yaz, ardından AI başlık ve etiket önersin.', 'error');
+      return;
+    }
+    setIsSuggestingJournal(true);
+    try {
+      const res = await analyzeWithAI(trimmed);
+      setJournalForm(prev => ({
+        ...prev,
+        title: res.suggestedTitle || prev.title || `${res.dominant} Bir Not`,
+        emotion: res.dominant || prev.emotion,
+        intensity: res.intensity || prev.intensity,
+        tags: res.suggestedTags?.length ? res.suggestedTags.join(', ') : prev.tags,
+      }));
+      addToast('Gemini AI metnine göre başlık, duygu ve etiket önerdi! ✨');
+    } finally {
+      setIsSuggestingJournal(false);
+    }
+  };
+
+  // Keşfet sayfasında doğal dil aramasını Gemini AI ile duyguya eşleştir
+  const handleDiscoverAIMatch = async () => {
+    const trimmed = (discoverQuery || '').trim();
+    if (!trimmed) {
+      addToast('AI eşleştirmesi için nasıl hissettiğini veya ne aradığını yaz.', 'info');
+      return;
+    }
+    setIsMatchingDiscover(true);
+    try {
+      const matched = await matchDiscoverQueryWithAI(trimmed);
+      if (matched?.mood) {
+        setDiscoverMood(matched.mood);
+        setDiscoverAIMatch(matched);
+        setDiscoverQuery('');
+        addToast(`"${matched.mood}" ruh hâline göre öneriler filtrelendi!`);
+      }
+    } finally {
+      setIsMatchingDiscover(false);
+    }
   };
 
   // Günlük formu doğrulama ve kaydetme
@@ -1428,8 +1485,8 @@ export default function App() {
                   Gününün nasıl geçtiğini özgürce yaz; sana yargılamayan, destekleyici bir özet ve öneriler sunalım.
                 </p>
               </div>
-              <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-amber-100 text-amber-900 border border-amber-200">
-                <Info className="w-3.5 h-3.5" /> Demo Modu (Yerel Analiz)
+              <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-purple-100 text-purple-900 border border-purple-200">
+                <Sparkles className="w-3.5 h-3.5 text-pink-600" aria-hidden="true" /> Gemini AI Aktif (Hibrit Güvenlik)
               </span>
             </div>
 
@@ -1671,6 +1728,14 @@ export default function App() {
                     <p className="text-purple-950 leading-relaxed bg-white/85 p-4 rounded-2xl border border-purple-100">
                       {analysisResult.summary}
                     </p>
+                    {!analysisResult.isCrisis && analysisResult.microStep && (
+                      <div className="mt-3 rounded-2xl bg-emerald-50/80 border border-emerald-200 p-3.5 text-xs sm:text-sm text-emerald-950 flex items-start gap-2">
+                        <Sparkles className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>
+                          <strong>Küçük Adım Önerisi:</strong> {analysisResult.microStep}
+                        </span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap gap-3">
@@ -1692,7 +1757,7 @@ export default function App() {
                       </button>
                     )}
                     <button
-                      onClick={() => runAnalysis(homeText, homeEmotion)}
+                      onClick={() => runAnalysis(homeText, homeEmotion, true)}
                       className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-white text-purple-900 border border-purple-200 text-sm font-semibold hover:bg-purple-50 transition-colors"
                     >
                       <RefreshCw className="w-4 h-4" aria-hidden="true" /> Yeniden analiz et
@@ -1893,9 +1958,24 @@ export default function App() {
               </div>
 
               <div>
-                <label htmlFor="j-text" className="block text-sm font-bold text-purple-950 mb-1.5">
-                  Günlük Metni <span className="text-rose-500">*</span>
-                </label>
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                  <label htmlFor="j-text" className="block text-sm font-bold text-purple-950">
+                    Günlük Metni <span className="text-rose-500">*</span>
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleJournalAISuggest}
+                    disabled={isSuggestingJournal}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-purple-100 text-purple-900 text-xs font-bold hover:bg-purple-200 transition-colors disabled:opacity-60"
+                  >
+                    {isSuggestingJournal ? (
+                      <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                    ) : (
+                      <Sparkles className="w-3.5 h-3.5 text-pink-600" aria-hidden="true" />
+                    )}
+                    {isSuggestingJournal ? 'AI Öneriyor...' : 'AI ile Başlık, Duygu & Etiket Öner'}
+                  </button>
+                </div>
                 <textarea
                   id="j-text"
                   rows={5}
@@ -2229,7 +2309,37 @@ export default function App() {
                 >
                   Ara
                 </button>
+                <button
+                  type="button"
+                  onClick={handleDiscoverAIMatch}
+                  disabled={isMatchingDiscover}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-3 rounded-2xl bg-pink-100 text-pink-900 text-sm font-bold hover:bg-pink-200 transition-colors shrink-0 disabled:opacity-60"
+                >
+                  {isMatchingDiscover ? (
+                    <RefreshCw className="w-4 h-4 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 text-pink-700" aria-hidden="true" />
+                  )}
+                  {isMatchingDiscover ? 'Eşleştiriliyor...' : 'AI ile Eşleştir'}
+                </button>
               </form>
+
+              {discoverAIMatch && (
+                <div className="rounded-2xl bg-purple-50 border border-purple-200 px-4 py-2.5 text-xs text-purple-950 flex items-center justify-between gap-2">
+                  <span>
+                    <Sparkles className="w-3.5 h-3.5 inline mr-1 text-pink-600" aria-hidden="true" />
+                    <strong>Gemini AI Eşleştirmesi ({discoverAIMatch.mood}):</strong> {discoverAIMatch.reason}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setDiscoverAIMatch(null)}
+                    aria-label="AI eşleştirme bilgisini kapat"
+                    className="text-purple-800 hover:text-purple-950 font-bold"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
 
               {searchHistory.length > 0 && (
                 <div className="flex flex-wrap items-center gap-2 text-xs">
