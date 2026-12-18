@@ -651,7 +651,11 @@ export default function App() {
     setIsAnalyzing(true);
     setActivePage('analyze');
     try {
-      const result = await analyzeWithAI(trimmed, { preselectedEmotion: preEmotion, bypassCache });
+      const result = await analyzeWithAI(trimmed, {
+        preselectedEmotion: preEmotion,
+        recentContext: entries.slice(0, 3),
+        bypassCache,
+      });
       setAnalysisResult(result);
     } catch {
       const fallback = analyzeEmotionLocal(trimmed, preEmotion);
@@ -1641,6 +1645,11 @@ export default function App() {
                         </span>
                         <span className="text-lg font-extrabold text-purple-950">{analysisResult.textEmotion}</span>
                       </div>
+                      {analysisResult.nuanceLabel && (
+                        <span className="inline-block text-[11px] font-bold text-pink-800 bg-pink-50 border border-pink-200 px-2 py-0.5 rounded-full mt-1.5">
+                          {analysisResult.nuanceLabel}
+                        </span>
+                      )}
                       {!analysisResult.textHasSignal && (
                         <span className="text-[11px] text-purple-800 block mt-1">Belirgin anahtar kelime saptanmadı</span>
                       )}
@@ -1736,6 +1745,70 @@ export default function App() {
                         </span>
                       </div>
                     )}
+
+                    {/* Derin Farkındalık, Düşünce Örüntüsü, İhtiyaçlar ve Öz-Yansıtma */}
+                    {!analysisResult.isCrisis &&
+                      (analysisResult.cognitivePattern ||
+                        analysisResult.emotionalNeeds?.length > 0 ||
+                        analysisResult.reflectionQuestion) && (
+                        <div className="mt-4 rounded-2xl bg-white/95 border border-purple-200 p-4 sm:p-5 space-y-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-xs font-extrabold uppercase tracking-wide text-purple-900">
+                              Derin Farkındalık ve Duygusal İhtiyaçlar
+                            </h4>
+                            <span className="text-[11px] font-semibold text-purple-800 bg-purple-50 px-2.5 py-0.5 rounded-full">
+                              Tanı Değildir · Öz-Farkındalık
+                            </span>
+                          </div>
+
+                          {analysisResult.cognitivePattern && (
+                            <p className="text-xs sm:text-sm text-purple-950 leading-relaxed">
+                              <strong className="text-purple-900">Düşünce Örüntüsü:</strong> {analysisResult.cognitivePattern}
+                            </p>
+                          )}
+
+                          {analysisResult.emotionalNeeds?.length > 0 && (
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="text-xs font-bold text-purple-900 mr-1">Öne Çıkan İhtiyaçlar:</span>
+                              {analysisResult.emotionalNeeds.map((need, idx) => (
+                                <span
+                                  key={idx}
+                                  className="text-xs font-semibold px-2.5 py-1 rounded-full bg-purple-100 text-purple-950"
+                                >
+                                  {need}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+
+                          {analysisResult.reflectionQuestion && (
+                            <div className="rounded-xl bg-purple-50/70 border border-purple-100 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                              <div className="text-xs sm:text-sm text-purple-950">
+                                <strong className="block text-purple-900 mb-0.5">Öz-Yansıtma Sorusu:</strong>
+                                “{analysisResult.reflectionQuestion}”
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingEntryId(null);
+                                  setJournalForm({
+                                    title: analysisResult.suggestedTitle || `${analysisResult.dominant} Yansıması`,
+                                    date: getDaysAgo(0),
+                                    emotion: analysisResult.dominant,
+                                    intensity: analysisResult.intensity,
+                                    text: `Soru: ${analysisResult.reflectionQuestion}\n\nCevabım: `,
+                                    tags: (analysisResult.suggestedTags || []).join(', '),
+                                  });
+                                  navigateTo('journal');
+                                }}
+                                className="shrink-0 inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-purple-700 text-white text-xs font-bold hover:bg-purple-800 transition-colors"
+                              >
+                                <BookOpen className="w-3.5 h-3.5" aria-hidden="true" /> Bu Soruyla Günlük Yaz
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      )}
                   </div>
 
                   <div className="flex flex-wrap gap-3">
