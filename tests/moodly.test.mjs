@@ -5,6 +5,7 @@ import {
   analyzeEmotionLocal,
   analyzeWithAI,
   getHighlightedTextParts,
+  CRISIS_SUMMARY,
 } from '../src/services/emotionAnalyzer.js';
 import { INITIAL_RECOMMENDATIONS, rankRecommendations } from '../src/utils/recommendations.js';
 
@@ -77,4 +78,28 @@ test('5. Öncelik: Öneriler favorilere ve geçmişe göre sıralanır ve geçer
 
   assert.equal(ranked[0].id, 'rec-9'); // Hem Kaygılı hem Öz bakım
   assert.ok(ranked[0].personalizationScore > ranked[ranked.length - 1].personalizationScore);
+});
+
+test('Hoca Geri Bildirimi 1: Olumsuz cümlelerde ("hiç kötü geçmedi, sınav da kolaydı, keyfim yerinde") yanlış negatif skorlamaz', () => {
+  const res = analyzeEmotionLocal('Bugün hiç kötü geçmedi, sınav da kolaydı, keyfim yerinde.', 'Sakin');
+  assert.equal(res.textEmotion, 'Mutlu');
+  assert.equal(res.dominant, 'Mutlu');
+  assert.equal(res.hasConflict, false);
+});
+
+test('Hoca Geri Bildirimi 3: Kriz anında çelişki sorulmaz, kriz özeti döner ve yumuşak etiket kullanılır', () => {
+  const res = analyzeEmotionLocal('Kendimi çok umutsuz hissediyorum, hiçbir şeyin anlamı yok.', 'Mutlu');
+  assert.equal(res.isCrisis, true);
+  assert.equal(res.hasConflict, false);
+  assert.equal(res.summary, CRISIS_SUMMARY);
+  assert.ok(res.matchedKeywords.some(k => k.emotion === 'Destek gerektirebilecek ifade'));
+});
+
+test('Hoca Geri Bildirimi 5 & 6: Empatik özet konuya göre çeşitlenir ve Üzgün önerileri tutarlıdır', () => {
+  const s1 = analyzeEmotionLocal('Sınav yüzünden çok üzgün hissediyorum.');
+  const s2 = analyzeEmotionLocal('Bugün çok yalnız ve kırgınım.');
+  assert.notEqual(s1.summary, s2.summary);
+
+  const sadRecs = INITIAL_RECOMMENDATIONS.filter(r => r.mood === 'Üzgün');
+  assert.equal(sadRecs.length, 4);
 });
