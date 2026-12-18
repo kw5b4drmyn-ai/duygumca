@@ -543,9 +543,9 @@ export function analyzeEmotionLocal(text, preselectedEmotion = null) {
 export const DEFAULT_GEMINI_CONFIG = {
   apiKey: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GEMINI_API_KEY) || '',
   projectNumber: '139704436142',
-  model: 'gemini-3.5-flash-lite',
-  fallbackModel: 'gemini-3.8-flash',
-  timeoutMs: 8000,
+  model: 'gemini-3.8-flash',
+  fallbackModel: 'gemini-3.5-flash-lite',
+  timeoutMs: 10000,
 };
 
 // Performans için bellek içi önbellek (aynı metin tekrarlarında anlık yanıt)
@@ -611,6 +611,7 @@ export async function analyzeWithAI(text, options = {}) {
     apiKey = DEFAULT_GEMINI_CONFIG.apiKey,
     model = DEFAULT_GEMINI_CONFIG.model,
     preselectedEmotion = null,
+    recentContext = [],
     useAI = true,
     bypassCache = false,
   } = options;
@@ -622,28 +623,43 @@ export async function analyzeWithAI(text, options = {}) {
     return localBaseline;
   }
 
-  const cacheKey = `${(text || '').trim()}::${preselectedEmotion || ''}`;
+  const contextSig = Array.isArray(recentContext)
+    ? recentContext.slice(0, 3).map(c => `${c.emotion}:${c.intensity}`).join(',')
+    : '';
+  const cacheKey = `${(text || '').trim()}::${preselectedEmotion || ''}::${contextSig}`;
   if (!bypassCache && aiAnalysisCache.has(cacheKey)) {
     return aiAnalysisCache.get(cacheKey);
   }
 
+  const recentSummaryLine =
+    Array.isArray(recentContext) && recentContext.length > 0
+      ? `Kullanıcının son günlerdeki duygu geçmişi (sadece bağlam için): ${recentContext
+          .slice(0, 3)
+          .map(c => `${c.date} ${c.emotion} (${c.intensity}/10)`)
+          .join(', ')}.`
+      : '';
+
   const prompt = [
-    'Sen "Duygumca" adlı üniversite öğrencileri ve genç yetişkinler için tasarlanmış empatik, yargılamayan bir duygu ve iyi oluş asistanısın.',
-    'Kesinlikle tıbbi tanı koymazsın ve terapi yapmazsın.',
+    'Sen "Duygumca" adlı üniversite öğrencileri için geliştirilmiş, psikolojik okuryazarlığı yüksek, empatik ve bilimsel temelli (ancak kesinlikle tıbbi tanı koymayan ve terapi yapmayan) bir iyi oluş asistanısın.',
+    'Türkçedeki ince duygusal nüansları, olumsuzluk yapılarını ("hiç kötü geçmedi", "fena değil", "gergin sayılmam"), karmaşık/ikili duyguları, kinayeyi ve akademik/sosyal yaşam bağlamını derinlemesine çözümle.',
     preselectedEmotion
-      ? `Kullanıcı arayüzden "${preselectedEmotion}" seçti, ancak metindeki gerçek duyguyu bundan bağımsız analiz et.`
+      ? `Kullanıcı arayüzden "${preselectedEmotion}" seçti; ancak metin analizini bundan tamamen bağımsız yap, metindeki gerçek duyguyu tespit et.`
       : '',
-    'Kullanıcının Türkçe metnini derinlemesine analiz et: olumsuzluk eklerini ("hiç kötü geçmedi", "gergin değilim"), kinayeyi, karmaşık duyguları ve günlük bağlamı doğru anla.',
+    recentSummaryLine,
     'Sadece geçerli bir JSON nesnesi döndür:',
     '{',
     '  "textEmotion": "Mutlu" | "Heyecanlı" | "Sakin" | "Üzgün" | "Kaygılı" | "Öfkeli",',
-    '  "secondary": ["en fazla 2 farklı duygu etiketi"],',
+    '  "nuanceLabel": "Metindeki duygunun 2-4 kelimelik profesyonel alt tonu (ör. Sınav Sonrası Rahatlama, Belirsizlik Kaygısı, Sessiz Yorgunluk)",',
+    '  "secondary": ["en fazla 2 farklı ikincil duygu etiketi"],',
     '  "intensity": 1-10 arası tam sayı,',
     '  "matchedPhrases": [{ "phrase": "metinde birebir geçen kısa ifade", "emotion": "duygu adı" }],',
+    '  "cognitivePattern": "Bilişsel farkındalık perspektifinden (tanı koymadan) metindeki düşünce örüntüsünü nazikçe açıklayan 1-2 cümle",',
+    '  "emotionalNeeds": ["Bu duygunun işaret ettiği 2 veya 3 temel psikolojik ihtiyaç (ör. Dinlenme, Güven, Anlaşılma, Özerklik)"],',
+    '  "reflectionQuestion": "Kullanıcının kendi duygusunu derinleştirmesi için metne özel 1 açık uçlu öz-yansıtma sorusu",',
     '  "suggestedTitle": "Günlük kaydı için 3-5 kelimelik anlamlı Türkçe başlık",',
     '  "suggestedTags": ["en fazla 3 kısa Türkçe etiket"],',
-    '  "microStep": "Duruma özel 1 cümlelik uygulanabilir nazik iyi oluş adımı",',
-    '  "summary": "Metindeki somut duruma ve duyguya özel, klişe olmayan, sıcak ve destekleyici 3 cümlelik Türkçe empatik özet"',
+    '  "microStep": "Duruma özel 1 cümlelik somut, hemen uygulanabilir nazik iyi oluş adımı",',
+    '  "summary": "Metindeki somut yaşantıya ve varsa son günlerdeki duygu değişimine değinen, klişeden uzak, derin ve sıcak 3 cümlelik Türkçe empatik özet"',
     '}',
     `Kullanıcının yazdığı metin: """${text}"""`,
   ]
@@ -655,7 +671,7 @@ export async function analyzeWithAI(text, options = {}) {
     model,
     fallbackModel: DEFAULT_GEMINI_CONFIG.fallbackModel,
     prompt,
-    temperature: 0.75,
+    temperature: 0.72,
     timeoutMs: DEFAULT_GEMINI_CONFIG.timeoutMs,
   });
 
@@ -685,13 +701,19 @@ export async function analyzeWithAI(text, options = {}) {
     ...localBaseline,
     textEmotion,
     dominant: textEmotion,
+    nuanceLabel: typeof parsed.nuanceLabel === 'string' ? parsed.nuanceLabel.trim() : '',
     textHasSignal: true,
     secondary: validSecondary,
     hasConflict,
     intensity: Math.min(10, Math.max(1, Math.round(Number(parsed.intensity) || localBaseline.intensity))),
     summary: parsed.summary || localBaseline.summary,
-    microStep: typeof parsed.microStep === 'string' ? parsed.microStep : '',
-    suggestedTitle: typeof parsed.suggestedTitle === 'string' ? parsed.suggestedTitle : '',
+    cognitivePattern: typeof parsed.cognitivePattern === 'string' ? parsed.cognitivePattern.trim() : '',
+    emotionalNeeds: Array.isArray(parsed.emotionalNeeds)
+      ? parsed.emotionalNeeds.map(n => String(n).trim()).filter(Boolean).slice(0, 3)
+      : [],
+    reflectionQuestion: typeof parsed.reflectionQuestion === 'string' ? parsed.reflectionQuestion.trim() : '',
+    microStep: typeof parsed.microStep === 'string' ? parsed.microStep.trim() : '',
+    suggestedTitle: typeof parsed.suggestedTitle === 'string' ? parsed.suggestedTitle.trim() : '',
     suggestedTags: Array.isArray(parsed.suggestedTags)
       ? parsed.suggestedTags.map(t => String(t).trim()).filter(Boolean).slice(0, 3)
       : [],
