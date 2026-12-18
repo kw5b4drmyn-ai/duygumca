@@ -537,66 +537,121 @@ export function analyzeEmotionLocal(text, preselectedEmotion = null) {
 }
 
 // ============================================================================
-// 3. ÖNCELİK: GELECEK YAPAY ZEKÂ (GEMINI API) ENTEGRASYON ŞABLONU
+// 3. ÖNCELİK: GEMINI API ENTEGRASYONU (DERİN VE BAĞLAM DUYARLI ANALİZ)
 // ============================================================================
 
+export const DEFAULT_GEMINI_CONFIG = {
+  apiKey: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GEMINI_API_KEY) || '',
+  projectNumber: '139704436142',
+  model: 'gemini-3.5-flash-lite',
+  fallbackModel: 'gemini-3.8-flash',
+};
+
+/**
+ * Gemini API üzerinden derin, olumsuzluk-duyarlı ve kişiselleştirilmiş duygu analizi yapar.
+ *
+ * Güvenlik prensibi:
+ * 1) Her çağrıda önce yerel `detectCrisisRisk` + `analyzeEmotionLocal` çalışır.
+ * 2) Kriz ifadesi yakalanırsa ağ yanıtı beklenmeden doğrudan güvenli kriz modu döner.
+ * 3) API anahtarı yoksa veya ağ hatası oluşursa yerel kural tabanlı motora düşer.
+ *
+ * @param {string} text
+ * @param {{ apiKey?: string, model?: string, preselectedEmotion?: string | null, useAI?: boolean }} options
+ */
 export async function analyzeWithAI(text, options = {}) {
-  const { apiKey = '', model = 'gemini-2.0-flash', preselectedEmotion = null } = options;
+  const {
+    apiKey = DEFAULT_GEMINI_CONFIG.apiKey,
+    model = DEFAULT_GEMINI_CONFIG.model,
+    preselectedEmotion = null,
+    useAI = true,
+  } = options;
+
   const localBaseline = analyzeEmotionLocal(text, preselectedEmotion);
 
-  if (!apiKey) {
+  // Kriz durumunda veya AI kapalıysa / anahtar yoksa doğrudan güvenli yerel sonucu döndür
+  if (localBaseline.isCrisis || !useAI || !apiKey) {
     return localBaseline;
   }
 
-  try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-    const prompt = [
-      'Sen empatik, yargılamayan bir iyi oluş asistanısın (terapi veya tanı koymazsın).',
-      'Aşağıdaki Türkçe metni analiz et ve yalnızca JSON döndür:',
-      '{ "textEmotion": "Mutlu|Heyecanlı|Sakin|Üzgün|Kaygılı|Öfkeli", "intensity": 1-10, "summary": "2-3 cümle empatik Türkçe özet" }',
-      `Metin: """${text}"""`,
-    ].join('\n');
+  const prompt = [
+    'Sen "Duygumca" adlı üniversite öğrencileri ve genç yetişkinler için tasarlanmış empatik, yargılamayan bir duygu ve iyi oluş asistanısın.',
+    'Kesinlikle tıbbi tanı koymazsın ve terapi yapmazsın.',
+    'Kullanıcının Türkçe metnini derinlemesine analiz et: olumsuzluk eklerini ("hiç kötü geçmedi", "gergin değilim"), kinayeyi, karmaşık duyguları ve günlük bağlamı doğru anla.',
+    'Sadece geçerli bir JSON nesnesi döndür:',
+    '{',
+    '  "textEmotion": "Mutlu" | "Heyecanlı" | "Sakin" | "Üzgün" | "Kaygılı" | "Öfkeli",',
+    '  "secondary": ["en fazla 2 farklı duygu etiketi"],',
+    '  "intensity": 1-10 arası tam sayı,',
+    '  "matchedPhrases": [{ "phrase": "metinde birebir geçen kısa ifade", "emotion": "duygu adı" }],',
+    '  "summary": "Metindeki somut duruma ve duyguya özel, klişe olmayan, sıcak ve destekleyici 3 cümlelik Türkçe empatik özet"',
+    '}',
+    `Kullanıcının yazdığı metin: """${text}"""`,
+  ].join('\n');
 
-    const response = await fetch(endpoint, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { responseMimeType: 'application/json', temperature: 0.4 },
-      }),
-    });
+  const modelsToTry = [model, DEFAULT_GEMINI_CONFIG.fallbackModel].filter(
+    (m, i, arr) => m && arr.indexOf(m) === i
+  );
 
-    if (!response.ok) {
-      throw new Error(`Gemini API HTTP ${response.status}`);
-    }
+  for (const activeModel of modelsToTry) {
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{ parts: [{ text: prompt }] }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.75,
+          },
+        }),
+      });
 
-    const data = await response.json();
-    const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    const parsed = rawJson ? JSON.parse(rawJson) : null;
+      if (!response.ok) {
+        throw new Error(`Gemini API HTTP ${response.status}`);
+      }
 
-    if (!parsed || !EMOTION_VALENCE[parsed.textEmotion]) {
-      return localBaseline;
-    }
+      const data = await response.json();
+      const rawJson = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const parsed = rawJson ? JSON.parse(rawJson) : null;
 
-    const textEmotion = parsed.textEmotion;
-    const hasConflict = Boolean(
-      !localBaseline.isCrisis &&
+      if (!parsed || !EMOTION_VALENCE[parsed.textEmotion]) {
+        continue;
+      }
+
+      const textEmotion = parsed.textEmotion;
+      const validSecondary = Array.isArray(parsed.secondary)
+        ? parsed.secondary.filter(s => EMOTION_VALENCE[s] && s !== textEmotion).slice(0, 2)
+        : localBaseline.secondary;
+
+      const aiHighlights = Array.isArray(parsed.matchedPhrases)
+        ? parsed.matchedPhrases
+            .filter(item => item?.phrase && text.toLocaleLowerCase('tr-TR').includes(item.phrase.toLocaleLowerCase('tr-TR')))
+            .map(item => ({ word: item.phrase, emotion: item.emotion || textEmotion }))
+        : [];
+
+      const hasConflict = Boolean(
         preselectedEmotion &&
-        EMOTION_VALENCE[preselectedEmotion] &&
-        EMOTION_VALENCE[preselectedEmotion] !== EMOTION_VALENCE[textEmotion]
-    );
+          EMOTION_VALENCE[preselectedEmotion] &&
+          EMOTION_VALENCE[preselectedEmotion] !== EMOTION_VALENCE[textEmotion]
+      );
 
-    return {
-      ...localBaseline,
-      textEmotion,
-      dominant: textEmotion,
-      hasConflict,
-      intensity: localBaseline.isCrisis ? 10 : Math.min(10, Math.max(1, Number(parsed.intensity) || localBaseline.intensity)),
-      summary: localBaseline.isCrisis ? CRISIS_SUMMARY : (parsed.summary || localBaseline.summary),
-      engine: `gemini-api (${model})`,
-    };
-  } catch (err) {
-    console.warn('analyzeWithAI fallback to local:', err);
-    return localBaseline;
+      return {
+        ...localBaseline,
+        textEmotion,
+        dominant: textEmotion,
+        textHasSignal: true,
+        secondary: validSecondary,
+        hasConflict,
+        intensity: Math.min(10, Math.max(1, Math.round(Number(parsed.intensity) || localBaseline.intensity))),
+        summary: parsed.summary || localBaseline.summary,
+        matchedKeywords: aiHighlights.length > 0 ? aiHighlights : localBaseline.matchedKeywords,
+        engine: `gemini-api (${activeModel})`,
+      };
+    } catch (err) {
+      console.warn(`analyzeWithAI (${activeModel}) fallback:`, err);
+    }
   }
+
+  return localBaseline;
 }
