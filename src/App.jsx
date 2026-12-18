@@ -636,8 +636,8 @@ export default function App() {
     }
   };
 
-  // Yapay zekâ duygu analizi tetikleme
-  const runAnalysis = (textToAnalyze, preEmotion = null) => {
+  // Hibrit duygu analizi tetikleme (Önce yerel kriz filtresi, ardından Gemini AI + yerel yedek)
+  const runAnalysis = async (textToAnalyze, preEmotion = null) => {
     const trimmed = (textToAnalyze || '').trim();
     if (!trimmed) {
       addToast('Lütfen analiz için gününüzü anlatan birkaç cümle yazın.', 'error');
@@ -645,16 +645,21 @@ export default function App() {
     }
     setIsAnalyzing(true);
     setActivePage('analyze');
-    setTimeout(() => {
-      const result = analyzeEmotionLocal(trimmed, preEmotion);
+    try {
+      const result = await analyzeWithAI(trimmed, { preselectedEmotion: preEmotion });
       setAnalysisResult(result);
+    } catch {
+      const fallback = analyzeEmotionLocal(trimmed, preEmotion);
+      setAnalysisResult(fallback);
+    } finally {
       setIsAnalyzing(false);
-    }, 650);
+    }
   };
 
   // Analiz sonucunu günlüğe kaydet
   const saveAnalysisToJournal = () => {
     if (!analysisResult) return;
+    const isAI = analysisResult.engine && analysisResult.engine.startsWith('gemini-api');
     const newEntry = {
       id: 'entry-' + Date.now(),
       title: `${analysisResult.dominant} Bir Gün (${formatDateTR(getDaysAgo(0))})`,
@@ -663,7 +668,7 @@ export default function App() {
       intensity: analysisResult.intensity,
       text: analysisResult.originalText,
       tags: ['analiz', analysisResult.dominant.toLocaleLowerCase('tr-TR')],
-      source: 'Otomatik Analiz',
+      source: isAI ? 'Gemini AI Analizi' : 'Otomatik Analiz',
     };
     setEntries(prev => [newEntry, ...prev]);
     addToast('Analiz sonucu Duygu Günlüğüm’e kaydedildi!');
@@ -1068,7 +1073,7 @@ export default function App() {
         <span className="inline-flex items-center gap-1.5">
           <ShieldCheck className="w-3.5 h-3.5 text-pink-300 shrink-0" />
           <span>
-            <strong>Demo Modu:</strong> Veriler tarayıcınızda (localStorage) saklanır; yapay zekâ analizi yerel kural tabanlı çalışır.
+            <strong>Duygumca:</strong> Veriler tarayıcınızda (localStorage) saklanır; kriz güvenliği yerel ön-filtreyle, derin duygu analizi Gemini AI + yerel yedek motorla çalışır.
           </span>
         </span>
       </div>
@@ -1621,7 +1626,9 @@ export default function App() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <h3 className="text-sm font-bold text-purple-950">Bu sonuca şu ifadeler etki etti:</h3>
                       <span className="text-[11px] font-semibold text-purple-800 bg-purple-50 px-2.5 py-1 rounded-full">
-                        Şeffaf Analiz
+                        {analysisResult.engine && analysisResult.engine.startsWith('gemini-api')
+                          ? 'Şeffaf Analiz · Gemini AI'
+                          : 'Şeffaf Analiz · Otomatik Analiz'}
                       </span>
                     </div>
 
