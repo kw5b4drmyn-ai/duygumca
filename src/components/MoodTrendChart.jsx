@@ -1,5 +1,6 @@
-import React, { useMemo } from 'react';
-import { EMOTION_VALENCE } from '../services/emotionAnalyzer.js';
+import React, { useMemo, useState } from 'react';
+import { Sparkles, RefreshCw } from 'lucide-react';
+import { EMOTION_VALENCE, generateWeeklyInsightWithAI } from '../services/emotionAnalyzer.js';
 
 // ============================================================================
 // 4. ÖNCELİK: ÇİFT YÖNLÜ "SON 7 GÜN" GRAFİĞİ VE HAFTALIK ÖRÜNTÜ ÖZETİ
@@ -28,6 +29,18 @@ function getTurkishWeekday(dateStr) {
 }
 
 export default function MoodTrendChart({ entries, getDaysAgo, formatDateTR, getEmotionMeta }) {
+  const [aiInsight, setAiInsight] = useState(null);
+  const [isLoadingInsight, setIsLoadingInsight] = useState(false);
+
+  const handleLoadInsight = async () => {
+    setIsLoadingInsight(true);
+    try {
+      const res = await generateWeeklyInsightWithAI(entries);
+      setAiInsight(res);
+    } finally {
+      setIsLoadingInsight(false);
+    }
+  };
   const { days, summary } = useMemo(() => {
     const computedDays = [];
     const emotionFreq = {};
@@ -224,6 +237,45 @@ export default function MoodTrendChart({ entries, getDaysAgo, formatDateTR, getE
                   ({summary.mostIntenseDay.intensity.toFixed(1)}/10 · {summary.mostIntenseDay.emotion})
                 </span>
               </div>
+            )}
+          </div>
+        )}
+
+        {/* Gemini AI Haftalık Örüntü Yorumu */}
+        {summary.totalEntries7d > 0 && (
+          <div className="mt-3 pt-3 border-t border-purple-100/80">
+            {aiInsight ? (
+              <div className="bg-white/90 rounded-xl p-3 border border-purple-100 text-xs sm:text-sm text-purple-950 leading-relaxed flex items-start justify-between gap-2">
+                <div>
+                  <span className="inline-flex items-center gap-1 text-[11px] font-bold text-purple-800 mb-1">
+                    <Sparkles className="w-3.5 h-3.5 text-pink-600" aria-hidden="true" /> Gemini AI Haftalık Yorumu
+                  </span>
+                  <p>{aiInsight.text}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLoadInsight}
+                  disabled={isLoadingInsight}
+                  aria-label="Haftalık AI yorumunu yenile"
+                  className="p-1.5 rounded-full text-purple-700 hover:bg-purple-50 shrink-0"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${isLoadingInsight ? 'animate-spin' : ''}`} aria-hidden="true" />
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={handleLoadInsight}
+                disabled={isLoadingInsight}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-white text-purple-900 border border-purple-200 text-xs font-bold hover:bg-purple-50 transition-colors disabled:opacity-60"
+              >
+                {isLoadingInsight ? (
+                  <RefreshCw className="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
+                ) : (
+                  <Sparkles className="w-3.5 h-3.5 text-pink-600" aria-hidden="true" />
+                )}
+                {isLoadingInsight ? 'Gemini AI yorumluyor...' : 'Gemini AI ile Haftalık Yorum Al'}
+              </button>
             )}
           </div>
         )}
