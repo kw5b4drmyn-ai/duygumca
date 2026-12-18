@@ -59,6 +59,7 @@ import {
   analyzeEmotionLocal,
   analyzeWithAI,
   getHighlightedTextParts,
+  buildEmpatheticSummary,
   EMOTION_SUMMARIES,
 } from './services/emotionAnalyzer.js';
 import { INITIAL_RECOMMENDATIONS, rankRecommendations } from './utils/recommendations.js';
@@ -105,7 +106,7 @@ const INITIAL_ENTRIES = [
     intensity: 6,
     text: 'Teslim tarihleri yaklaştığı için biraz telaşlandım. Yapılacaklar listesini küçük parçalara bölünce daha yönetilebilir göründü.',
     tags: ['okul', 'planlama'],
-    source: 'Yapay Zekâ Analizi',
+    source: 'Otomatik Analiz',
   },
   {
     id: 'entry-3',
@@ -125,7 +126,7 @@ const INITIAL_ENTRIES = [
     intensity: 5,
     text: 'Bugün kendimi biraz yalnız hissettim. Arkadaşlarımla buluşmak istedim ama kimse müsait değildi. Akşam yürüyüşe çıktım ve biraz rahatladım.',
     tags: ['yalnızlık', 'yürüyüş'],
-    source: 'Yapay Zekâ Analizi',
+    source: 'Otomatik Analiz',
   },
   {
     id: 'entry-5',
@@ -428,11 +429,20 @@ function RecommendationModal({ item, isFav, onToggleFav, onShare, onClose }) {
 // ============================================================================
 
 export default function App() {
-  // Kalıcı localStorage yardımcıları
-  const loadState = (key, fallback) => {
+  // Kalıcı localStorage yardımcıları (eski moodly_* kayıtlarını duygumca_* anahtarlarına taşır)
+  const loadState = (key, fallback, legacyKey = null) => {
     try {
       const saved = localStorage.getItem(key);
-      return saved ? JSON.parse(saved) : fallback;
+      if (saved) return JSON.parse(saved);
+      if (legacyKey) {
+        const legacySaved = localStorage.getItem(legacyKey);
+        if (legacySaved) {
+          localStorage.setItem(key, legacySaved);
+          localStorage.removeItem(legacyKey);
+          return JSON.parse(legacySaved);
+        }
+      }
+      return fallback;
     } catch {
       return fallback;
     }
@@ -443,29 +453,46 @@ export default function App() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // Veri durumları
-  const [entries, setEntries] = useState(() => loadState('moodly_entries_v1', INITIAL_ENTRIES));
-  const [favorites, setFavorites] = useState(() => loadState('moodly_favorites_v1', ['rec-1', 'rec-5', 'rec-9']));
-  const [user, setUser] = useState(() =>
-    loadState('moodly_user_v1', {
-      isLoggedIn: true,
-      name: 'Ayşe Yılmaz',
-      username: 'ayseyilmaz',
-      email: 'ayse@ornek.edu.tr',
-      avatar: '🌸',
-      notifications: true,
-      dailyReminder: true,
-      dailyReminderTime: '20:00',
-      pdrContact: 'Üniversite Psikolojik Danışma ve Rehberlik (PDR) Merkezi · pdr@universite.edu.tr · (0212) 000 00 00',
-      privacyPublicProfile: false,
-      privacySaveLocal: true,
-    })
+  const [entries, setEntries] = useState(() => loadState('duygumca_entries_v1', INITIAL_ENTRIES, 'moodly_entries_v1'));
+  const [favorites, setFavorites] = useState(() => loadState('duygumca_favorites_v1', ['rec-1', 'rec-5', 'rec-9'], 'moodly_favorites_v1'));
+  const [user, setUser] = useState(() => {
+    const loaded = loadState(
+      'duygumca_user_v1',
+      {
+        isLoggedIn: true,
+        name: 'Ayşe Yılmaz',
+        username: 'ayseyilmaz',
+        email: 'ayse@ornek.edu.tr',
+        avatar: '🌸',
+        notifications: true,
+        dailyReminder: true,
+        dailyReminderTime: '20:00',
+        pdrContact: '',
+        privacyPublicProfile: false,
+        privacySaveLocal: true,
+      },
+      'moodly_user_v1'
+    );
+    // Eski sürümden taşınan sahte yer tutucu PDR bilgisini temizle
+    if (loaded.pdrContact && (loaded.pdrContact.includes('pdr@universite.edu.tr') || loaded.pdrContact.includes('000 00 00'))) {
+      loaded.pdrContact = '';
+    }
+    return loaded;
+  });
+  const [searchHistory, setSearchHistory] = useState(() =>
+    loadState('duygumca_search_history_v1', ['yürüyüş', 'sakin', 'müzik'], 'moodly_search_history_v1')
   );
-  const [searchHistory, setSearchHistory] = useState(() => loadState('moodly_search_history_v1', ['yürüyüş', 'sakin', 'müzik']));
-  const [pinConfig, setPinConfig] = useState(() => loadState('moodly_pin_v1', { enabled: false, pin: '' }));
-  const [isJournalUnlocked, setIsJournalUnlocked] = useState(() => !loadState('moodly_pin_v1', { enabled: false }).enabled);
+  const [pinConfig, setPinConfig] = useState(() =>
+    loadState('duygumca_pin_v1', { enabled: false, pin: '' }, 'moodly_pin_v1')
+  );
+  const [isJournalUnlocked, setIsJournalUnlocked] = useState(
+    () => !loadState('duygumca_pin_v1', { enabled: false }, 'moodly_pin_v1').enabled
+  );
   const [pinUnlockInput, setPinUnlockInput] = useState('');
   const [pinUnlockError, setPinUnlockError] = useState('');
-  const [pinDraft, setPinDraft] = useState(() => loadState('moodly_pin_v1', { enabled: false, pin: '' }).pin || '');
+  const [pinDraft, setPinDraft] = useState(
+    () => loadState('duygumca_pin_v1', { enabled: false, pin: '' }, 'moodly_pin_v1').pin || ''
+  );
 
   // Etkileşim durumları
   const [homeEmotion, setHomeEmotion] = useState('Sakin');
@@ -525,31 +552,31 @@ export default function App() {
   // localStorage senkronizasyonu
   useEffect(() => {
     try {
-      localStorage.setItem('moodly_entries_v1', JSON.stringify(entries));
+      localStorage.setItem('duygumca_entries_v1', JSON.stringify(entries));
     } catch {}
   }, [entries]);
 
   useEffect(() => {
     try {
-      localStorage.setItem('moodly_favorites_v1', JSON.stringify(favorites));
+      localStorage.setItem('duygumca_favorites_v1', JSON.stringify(favorites));
     } catch {}
   }, [favorites]);
 
   useEffect(() => {
     try {
-      localStorage.setItem('moodly_user_v1', JSON.stringify(user));
+      localStorage.setItem('duygumca_user_v1', JSON.stringify(user));
     } catch {}
   }, [user]);
 
   useEffect(() => {
     try {
-      localStorage.setItem('moodly_search_history_v1', JSON.stringify(searchHistory));
+      localStorage.setItem('duygumca_search_history_v1', JSON.stringify(searchHistory));
     } catch {}
   }, [searchHistory]);
 
   useEffect(() => {
     try {
-      localStorage.setItem('moodly_pin_v1', JSON.stringify(pinConfig));
+      localStorage.setItem('duygumca_pin_v1', JSON.stringify(pinConfig));
     } catch {}
   }, [pinConfig]);
 
@@ -636,7 +663,7 @@ export default function App() {
       intensity: analysisResult.intensity,
       text: analysisResult.originalText,
       tags: ['analiz', analysisResult.dominant.toLocaleLowerCase('tr-TR')],
-      source: 'Yapay Zekâ Analizi',
+      source: 'Otomatik Analiz',
     };
     setEntries(prev => [newEntry, ...prev]);
     addToast('Analiz sonucu Duygu Günlüğüm’e kaydedildi!');
@@ -835,11 +862,11 @@ export default function App() {
       danger: true,
       onCancel: () => setConfirmState({ isOpen: false }),
       onConfirm: () => {
-        localStorage.removeItem('moodly_entries_v1');
-        localStorage.removeItem('moodly_favorites_v1');
-        localStorage.removeItem('moodly_user_v1');
-        localStorage.removeItem('moodly_search_history_v1');
-        localStorage.removeItem('moodly_pin_v1');
+        localStorage.removeItem('duygumca_entries_v1');
+        localStorage.removeItem('duygumca_favorites_v1');
+        localStorage.removeItem('duygumca_user_v1');
+        localStorage.removeItem('duygumca_search_history_v1');
+        localStorage.removeItem('duygumca_pin_v1');
         setEntries([]);
         setFavorites([]);
         setSearchHistory([]);
@@ -855,7 +882,7 @@ export default function App() {
           notifications: false,
           dailyReminder: false,
           dailyReminderTime: '20:00',
-          pdrContact: 'Üniversite Psikolojik Danışma ve Rehberlik (PDR) Merkezi · pdr@universite.edu.tr · (0212) 000 00 00',
+          pdrContact: '',
           privacyPublicProfile: false,
           privacySaveLocal: true,
         });
@@ -866,14 +893,14 @@ export default function App() {
     });
   };
 
-  // 2. Öncelik: Duygu çelişkisi çözümü (kullanıcının seçtiği duyguya göre kaydı güncelle)
+  // 2. Öncelik: Duygu çelişkisi çözümü (kullanıcının seçtiği duyguya göre kaydı ve özeti güncelle)
   const resolveAnalysisConflict = chosenEmotion => {
     setAnalysisResult(prev => {
       if (!prev) return prev;
       return {
         ...prev,
         dominant: chosenEmotion,
-        summary: EMOTION_SUMMARIES[chosenEmotion] || prev.summary,
+        summary: buildEmpatheticSummary(chosenEmotion, prev.originalText),
         conflictResolved: true,
       };
     });
@@ -933,10 +960,10 @@ export default function App() {
       danger: true,
       onCancel: () => setConfirmState({ isOpen: false }),
       onConfirm: () => {
-        localStorage.removeItem('moodly_entries_v1');
-        localStorage.removeItem('moodly_favorites_v1');
-        localStorage.removeItem('moodly_search_history_v1');
-        localStorage.removeItem('moodly_pin_v1');
+        localStorage.removeItem('duygumca_entries_v1');
+        localStorage.removeItem('duygumca_favorites_v1');
+        localStorage.removeItem('duygumca_search_history_v1');
+        localStorage.removeItem('duygumca_pin_v1');
         setEntries([]);
         setFavorites([]);
         setSearchHistory([]);
@@ -1463,15 +1490,19 @@ export default function App() {
                           <span className="font-bold text-purple-950 block">
                             Üniversite Psikolojik Danışma ve Rehberlik (PDR) Merkezi
                           </span>
-                          <span className="text-purple-900 block mt-0.5">
-                            {user.pdrContact || 'pdr@universite.edu.tr · (0212) 000 00 00'}
-                          </span>
+                          {user.pdrContact && user.pdrContact.trim() ? (
+                            <span className="text-purple-900 block mt-0.5">{user.pdrContact}</span>
+                          ) : (
+                            <span className="text-purple-900 block mt-0.5">
+                              Üniversitenin PDR bilgisini Profil’den ekleyebilirsin.
+                            </span>
+                          )}
                           <button
                             type="button"
                             onClick={() => navigateTo('profile')}
                             className="mt-1.5 text-xs font-bold text-purple-800 underline hover:text-purple-950"
                           >
-                            Kurum bilgisini Profil’den düzenle
+                            {user.pdrContact && user.pdrContact.trim() ? 'Kurum bilgisini düzenle' : 'Profil’den PDR bilgisi ekle'}
                           </button>
                         </div>
                       </div>
@@ -1495,8 +1526,8 @@ export default function App() {
                   </div>
                 )}
 
-                {/* 2. ÖNCELİK: Seçilen Duygu ile Metin Analizi Çelişkisi Diyaloğu */}
-                {analysisResult.hasConflict && !analysisResult.conflictResolved && (
+                {/* 2. ÖNCELİK: Seçilen Duygu ile Metin Analizi Çelişkisi Diyaloğu (Kriz anında gösterilmez) */}
+                {analysisResult.hasConflict && !analysisResult.conflictResolved && !analysisResult.isCrisis && (
                   <div className="bg-amber-50 border-2 border-amber-300 rounded-3xl p-5 sm:p-6 text-amber-950 space-y-3">
                     <p className="text-sm sm:text-base font-bold">
                       Seçtiğin duygu ile yazdıkların biraz farklı görünüyor. Şu an sana hangisi daha yakın geliyor?
@@ -1662,24 +1693,22 @@ export default function App() {
                   </div>
                 </div>
 
-                {/* Kategori Bazlı Öneriler (Kriz durumunda gizlenir) */}
+                {/* Duyguya Özel Öneriler (Kriz durumunda gizlenir; Keşfet ile birebir aynı filtreyi kullanır) */}
                 {!analysisResult.isCrisis && (
                   <div>
                     <h3 className="text-lg font-bold text-purple-950 mb-3">
                       Sana İyi Gelebilecek Öneriler ({analysisResult.dominant})
                     </h3>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                      {CATEGORIES.map(cat => {
-                        const rankedInCat = rankRecommendations(
-                          INITIAL_RECOMMENDATIONS.filter(r => r.category === cat.id),
-                          { favorites, entries, targetMood: analysisResult.dominant }
-                        );
-                        const rec = rankedInCat[0];
-                        if (!rec) return null;
+                      {rankRecommendations(
+                        INITIAL_RECOMMENDATIONS.filter(r => r.mood === analysisResult.dominant),
+                        { favorites, entries, targetMood: analysisResult.dominant }
+                      ).map(rec => {
+                        const cat = CATEGORIES.find(c => c.id === rec.category) || CATEGORIES[0];
                         const CatIcon = cat.icon;
                         const isFav = favorites.includes(rec.id);
                         return (
-                          <div key={cat.id} className="bg-white rounded-3xl p-5 border border-purple-100 shadow-sm flex flex-col">
+                          <div key={rec.id} className="bg-white rounded-3xl p-5 border border-purple-100 shadow-sm flex flex-col">
                             <div className="flex items-center justify-between mb-2">
                               <span className="inline-flex items-center gap-1.5 text-xs font-bold text-purple-800">
                                 <CatIcon className="w-4 h-4" aria-hidden="true" /> {cat.label}
