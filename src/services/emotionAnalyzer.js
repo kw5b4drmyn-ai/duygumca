@@ -543,9 +543,9 @@ export function analyzeEmotionLocal(text, preselectedEmotion = null) {
 export const DEFAULT_GEMINI_CONFIG = {
   apiKey: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GEMINI_API_KEY) || '',
   projectNumber: '139704436142',
-  model: 'gemini-3.8-flash',
-  fallbackModel: 'gemini-3.5-flash-lite',
-  timeoutMs: 10000,
+  model: 'gemini-3.5-flash-lite',
+  fallbackModel: 'gemini-3.8-flash',
+  timeoutMs: 12000,
 };
 
 // Performans için bellek içi önbellek (aynı metin tekrarlarında anlık yanıt)
