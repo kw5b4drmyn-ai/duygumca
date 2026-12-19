@@ -28,14 +28,14 @@ function getTurkishWeekday(dateStr) {
   return TR_DAYS_FULL[dt.getDay()] || dateStr;
 }
 
-export default function MoodTrendChart({ entries, getDaysAgo, formatDateTR, getEmotionMeta }) {
+export default function MoodTrendChart({ entries, getDaysAgo, formatDateTR, getEmotionMeta, useAI = true }) {
   const [aiInsight, setAiInsight] = useState(null);
   const [isLoadingInsight, setIsLoadingInsight] = useState(false);
 
   const handleLoadInsight = async () => {
     setIsLoadingInsight(true);
     try {
-      const res = await generateWeeklyInsightWithAI(entries);
+      const res = await generateWeeklyInsightWithAI(entries, { useAI });
       setAiInsight(res);
     } finally {
       setIsLoadingInsight(false);
