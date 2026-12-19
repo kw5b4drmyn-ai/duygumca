@@ -103,3 +103,18 @@ test('Hoca Geri Bildirimi 5 & 6: Empatik özet konuya göre çeşitlenir ve Üzg
   const sadRecs = INITIAL_RECOMMENDATIONS.filter(r => r.mood === 'Üzgün');
   assert.equal(sadRecs.length, 4);
 });
+
+test('Çevrimdışı / Sadece Yerel Analiz: Farklı Türkçe olumsuzluk yapıları doğru algılanır', async () => {
+  const c1 = await analyzeWithAI('Gergin değilim, stresim yok, gayet rahatım.', { useAI: false });
+  assert.equal(c1.engine, 'local-rule-based');
+  assert.equal(c1.textEmotion, 'Sakin');
+
+  const c2 = await analyzeWithAI('Bugün hiç üzülmedim, moralim bozuk değil.', { useAI: false });
+  assert.notEqual(c2.textEmotion, 'Üzgün');
+
+  const c3 = await analyzeWithAI('Sınavım kötü geçti.', { useAI: false });
+  assert.equal(c3.textEmotion, 'Üzgün');
+
+  const c4 = await analyzeWithAI('Umudum kalmadı.', { useAI: false });
+  assert.equal(c4.isCrisis, true);
+});
