@@ -355,8 +355,8 @@ function hasNegationInContext(clauseLower, matchIndex, wordLength) {
     return true;
   }
 
-  // "hiç ... -medi / -madı / -miyor / -mıyor" kalıbı
-  if (before.includes('hiç') && /(medi|madı|miyor|mıyor|mem|mam|mez|maz)\b/.test(after)) {
+  // "hiç ... -medi / -madı / -medim / -madım / -miyor / -mıyor" kalıbı
+  if (before.includes('hiç') && /(medim|madım|medi|madı|miyor|mıyor|mem|mam|mez|maz)\b/.test(after)) {
     return true;
   }
 
@@ -541,8 +541,9 @@ export function analyzeEmotionLocal(text, preselectedEmotion = null) {
 // ============================================================================
 
 export const DEFAULT_GEMINI_CONFIG = {
-  apiKey: (typeof import.meta !== 'undefined' && import.meta.env?.VITE_GEMINI_API_KEY) || '',
-  projectNumber: '139704436142',
+  // Güvenlik gereği tarayıcı kodunda hiçbir API anahtarı tutulmaz.
+  // İstekler sunucu tarafındaki ./api/analyze.php ara katmanı üzerinden geçer.
+  proxyEndpoint: './api/analyze.php',
   model: 'gemini-3.5-flash-lite',
   fallbackModel: 'gemini-3.8-flash',
   timeoutMs: 12000,
@@ -553,31 +554,40 @@ const aiAnalysisCache = new Map();
 const weeklyInsightCache = new Map();
 
 /**
- * Gemini API'ye zaman aşımı (AbortController) korumalı JSON isteği gönderir.
+ * Sunucu tarafındaki PHP ara katmanı (./api/analyze.php) üzerinden Gemini API'ye
+ * zaman aşımı korumalı JSON isteği gönderir. API anahtarı tarayıcıya asla gelmez.
  */
-async function callGeminiJSON({ apiKey, model, fallbackModel, prompt, temperature = 0.7, timeoutMs = 8000 }) {
+async function callGeminiJSON({
+  proxyEndpoint = DEFAULT_GEMINI_CONFIG.proxyEndpoint,
+  model,
+  fallbackModel,
+  prompt,
+  temperature = 0.7,
+  timeoutMs = 12000,
+}) {
+  if (typeof window === 'undefined' || typeof fetch === 'undefined') {
+    return null;
+  }
+
   const modelsToTry = [model, fallbackModel].filter((m, i, arr) => m && arr.indexOf(m) === i);
 
   for (const activeModel of modelsToTry) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(activeModel)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const response = await fetch(endpoint, {
+      const response = await fetch(proxyEndpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
-          contents: [{ parts: [{ text: prompt }] }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature,
-          },
+          model: activeModel,
+          prompt,
+          temperature,
         }),
       });
 
       if (!response.ok) {
-        throw new Error(`Gemini API HTTP ${response.status}`);
+        throw new Error(`Proxy/Gemini HTTP ${response.status}`);
       }
 
       const data = await response.json();
@@ -587,7 +597,7 @@ async function callGeminiJSON({ apiKey, model, fallbackModel, prompt, temperatur
         return { parsed, activeModel };
       }
     } catch (err) {
-      console.warn(`Gemini (${activeModel}) fallback:`, err?.message || err);
+      console.warn(`Gemini proxy (${activeModel}) fallback:`, err?.message || err);
     } finally {
       clearTimeout(timer);
     }
@@ -596,70 +606,57 @@ async function callGeminiJSON({ apiKey, model, fallbackModel, prompt, temperatur
 }
 
 /**
- * Gemini API üzerinden derin, olumsuzluk-duyarlı ve kişiselleştirilmiş duygu analizi yapar.
+ * Gemini API üzerinden (sunucu ara katmanıyla) veya kullanıcı "Sadece Yerel Analiz"
+ * seçtiğinde tamamen tarayıcı içinde duygu analizi yapar.
  *
- * Güvenlik prensibi:
+ * Gizlilik & Güvenlik prensipleri:
  * 1) Her çağrıda önce yerel `detectCrisisRisk` + `analyzeEmotionLocal` çalışır.
- * 2) Kriz ifadesi yakalanırsa ağ yanıtı beklenmeden doğrudan güvenli kriz modu döner.
- * 3) API anahtarı yoksa veya ağ hatası oluşursa yerel kural tabanlı motora düşer.
- *
- * @param {string} text
- * @param {{ apiKey?: string, model?: string, preselectedEmotion?: string | null, useAI?: boolean, bypassCache?: boolean }} options
+ * 2) Kriz ifadesi yakalanırsa harici API'ye istek atılmadan doğrudan güvenli destek modu döner.
+ * 3) Kullanıcı "Sadece Yerel Analiz" seçtiyse (`useAI: false`) hiçbir veri tarayıcıdan çıkmaz.
+ * 4) Önceki günlerin kayıtları harici API'ye gönderilmez; yalnızca kullanıcının o an yazdığı metin analiz edilir.
  */
 export async function analyzeWithAI(text, options = {}) {
   const {
-    apiKey = DEFAULT_GEMINI_CONFIG.apiKey,
+    proxyEndpoint = DEFAULT_GEMINI_CONFIG.proxyEndpoint,
     model = DEFAULT_GEMINI_CONFIG.model,
     preselectedEmotion = null,
-    recentContext = [],
     useAI = true,
     bypassCache = false,
   } = options;
 
   const localBaseline = analyzeEmotionLocal(text, preselectedEmotion);
 
-  // Kriz durumunda veya AI kapalıysa / anahtar yoksa doğrudan güvenli yerel sonucu döndür
-  if (localBaseline.isCrisis || !useAI || !apiKey) {
+  // Kriz durumunda veya kullanıcı "Sadece Yerel Analiz" seçtiyse tarayıcıdan veri çıkarma
+  if (localBaseline.isCrisis || !useAI) {
     return localBaseline;
   }
 
-  const contextSig = Array.isArray(recentContext)
-    ? recentContext.slice(0, 3).map(c => `${c.emotion}:${c.intensity}`).join(',')
-    : '';
-  const cacheKey = `${(text || '').trim()}::${preselectedEmotion || ''}::${contextSig}`;
+  const cacheKey = `${(text || '').trim()}::${preselectedEmotion || ''}`;
   if (!bypassCache && aiAnalysisCache.has(cacheKey)) {
     return aiAnalysisCache.get(cacheKey);
   }
 
-  const recentSummaryLine =
-    Array.isArray(recentContext) && recentContext.length > 0
-      ? `Kullanıcının son günlerdeki duygu geçmişi (sadece bağlam için): ${recentContext
-          .slice(0, 3)
-          .map(c => `${c.date} ${c.emotion} (${c.intensity}/10)`)
-          .join(', ')}.`
-      : '';
-
   const prompt = [
-    'Sen "Duygumca" adlı üniversite öğrencileri için geliştirilmiş, psikolojik okuryazarlığı yüksek, empatik ve bilimsel temelli (ancak kesinlikle tıbbi tanı koymayan ve terapi yapmayan) bir iyi oluş asistanısın.',
-    'Türkçedeki ince duygusal nüansları, olumsuzluk yapılarını ("hiç kötü geçmedi", "fena değil", "gergin sayılmam"), karmaşık/ikili duyguları, kinayeyi ve akademik/sosyal yaşam bağlamını derinlemesine çözümle.',
+    'Sen "Duygumca" adlı üniversite öğrencileri için geliştirilmiş, empatik ve yargılamayan bir iyi oluş asistanısın. Kesinlikle tıbbi tanı koymazsın ve terapi yapmazsın.',
+    'Türkçedeki olumsuzluk yapılarını ("hiç kötü geçmedi", "fena değil", "gergin sayılmam") ve günlük bağlamı doğru anla.',
     preselectedEmotion
-      ? `Kullanıcı arayüzden "${preselectedEmotion}" seçti; ancak metin analizini bundan tamamen bağımsız yap, metindeki gerçek duyguyu tespit et.`
+      ? `Kullanıcı arayüzden "${preselectedEmotion}" seçti; ancak metin analizini bundan bağımsız yap, yalnızca metindeki duyguyu tespit et.`
       : '',
-    recentSummaryLine,
+    'ÖNEMLİ KURAL: Kullanıcının metninde açıkça yazmayan hiçbir şeyi ona yükleme, tek bir cümleden abartılı çıkarımlar veya terapist yorumu yapma (örneğin "Sınavım kötü geçti" cümlesinden "öz-değerini sınava bağlıyor" gibi varsayımlar ASLA üretme). Yorumlarını sadece metindeki ifadeye dayandır ve "belki", "olabilir", "gibi görünüyor" şeklinde temkinli bir dil kullan.',
     'Sadece geçerli bir JSON nesnesi döndür:',
     '{',
     '  "textEmotion": "Mutlu" | "Heyecanlı" | "Sakin" | "Üzgün" | "Kaygılı" | "Öfkeli",',
-    '  "nuanceLabel": "Metindeki duygunun 2-4 kelimelik profesyonel alt tonu (ör. Sınav Sonrası Rahatlama, Belirsizlik Kaygısı, Sessiz Yorgunluk)",',
+    '  "nuanceLabel": "Metindeki duygunun 2-4 kelimelik sade alt tonu (ör. Sınav Sonrası Rahatlama, Kısa Süreli Hayal Kırıklığı)",',
     '  "secondary": ["en fazla 2 farklı ikincil duygu etiketi"],',
     '  "intensity": 1-10 arası tam sayı,',
     '  "matchedPhrases": [{ "phrase": "metinde birebir geçen kısa ifade", "emotion": "duygu adı" }],',
-    '  "cognitivePattern": "Bilişsel farkındalık perspektifinden (tanı koymadan) metindeki düşünce örüntüsünü nazikçe açıklayan 1-2 cümle",',
-    '  "emotionalNeeds": ["Bu duygunun işaret ettiği 2 veya 3 temel psikolojik ihtiyaç (ör. Dinlenme, Güven, Anlaşılma, Özerklik)"],',
-    '  "reflectionQuestion": "Kullanıcının kendi duygusunu derinleştirmesi için metne özel 1 açık uçlu öz-yansıtma sorusu",',
-    '  "suggestedTitle": "Günlük kaydı için 3-5 kelimelik anlamlı Türkçe başlık",',
+    '  "cognitivePattern": "Kullanıcının tam olarak yazdığı duruma dayanan, varsayım eklemeyen, belki/olabilir gibi temkinli dille yazılmış 1 cümlelik nazik farkındalık yansıması",',
+    '  "emotionalNeeds": ["Bu duygunun işaret edebileceği 2-3 sade ihtiyaç (ör. Dinlenme, Destek, Anlaşılma)"],',
+    '  "reflectionQuestion": "Kullanıcının kendi duygusunu düşünmesi için metne uygun 1 kısa, açık uçlu soru",',
+    '  "suggestedTitle": "Günlük kaydı için 3-5 kelimelik sade Türkçe başlık",',
     '  "suggestedTags": ["en fazla 3 kısa Türkçe etiket"],',
-    '  "microStep": "Duruma özel 1 cümlelik somut, hemen uygulanabilir nazik iyi oluş adımı",',
-    '  "summary": "Metindeki somut yaşantıya ve varsa son günlerdeki duygu değişimine değinen, klişeden uzak, derin ve sıcak 3 cümlelik Türkçe empatik özet"',
+    '  "microStep": "Duruma uygun 1 cümlelik sade, uygulanabilir iyi oluş adımı",',
+    '  "summary": "Yalnızca metindeki ifadeyi yansıtan, abartısız, sıcak ve destekleyici 2-3 cümlelik Türkçe empatik özet"',
     '}',
     `Kullanıcının yazdığı metin: """${text}"""`,
   ]
@@ -667,11 +664,11 @@ export async function analyzeWithAI(text, options = {}) {
     .join('\n');
 
   const result = await callGeminiJSON({
-    apiKey,
+    proxyEndpoint,
     model,
     fallbackModel: DEFAULT_GEMINI_CONFIG.fallbackModel,
     prompt,
-    temperature: 0.72,
+    temperature: 0.65,
     timeoutMs: DEFAULT_GEMINI_CONFIG.timeoutMs,
   });
 
@@ -735,14 +732,18 @@ export async function analyzeWithAI(text, options = {}) {
  * Özel günlük metinleri gönderilmez; yalnızca tarih, duygu ve yoğunluk özeti kullanılır.
  */
 export async function generateWeeklyInsightWithAI(entries = [], options = {}) {
-  const { apiKey = DEFAULT_GEMINI_CONFIG.apiKey, model = DEFAULT_GEMINI_CONFIG.model } = options;
+  const {
+    proxyEndpoint = DEFAULT_GEMINI_CONFIG.proxyEndpoint,
+    model = DEFAULT_GEMINI_CONFIG.model,
+    useAI = true,
+  } = options;
   const recent = entries.slice(0, 10).map(e => `${e.date}: ${e.emotion} (${e.intensity}/10)`);
   const fallbackText =
     entries.length === 0
-      ? 'Haftalık AI yorumu için en az bir duygu kaydı eklemen yeterli.'
+      ? 'Haftalık yorum için en az bir duygu kaydı eklemen yeterli.'
       : 'Son günlerdeki duygu iniş çıkışlarını fark etmen bile öz-farkındalık açısından değerli bir adım. Kendine iyi gelen küçük rutinleri sürdürmeye devam edebilirsin.';
 
-  if (!apiKey || recent.length === 0) {
+  if (!useAI || recent.length === 0) {
     return { text: fallbackText, engine: 'local-rule-based' };
   }
 
@@ -752,17 +753,17 @@ export async function generateWeeklyInsightWithAI(entries = [], options = {}) {
   }
 
   const prompt = [
-    'Sen Duygumca iyi oluş asistanısın. Kullanıcının son günlere ait duygu ve yoğunluk özetine bakarak yargılamayan, motive edici, 2 cümlelik Türkçe bir haftalık örüntü yorumu yaz.',
+    'Sen Duygumca iyi oluş asistanısın. Kullanıcının son günlere ait duygu ve yoğunluk özetine bakarak yargılamayan, temkinli, 2 cümlelik Türkçe bir haftalık örüntü yorumu yaz.',
     'Sadece JSON döndür: { "insight": "2 cümlelik yorum" }',
     `Kayıt özeti: ${recent.join('; ')}`,
   ].join('\n');
 
   const res = await callGeminiJSON({
-    apiKey,
+    proxyEndpoint,
     model,
     fallbackModel: DEFAULT_GEMINI_CONFIG.fallbackModel,
     prompt,
-    temperature: 0.7,
+    temperature: 0.65,
     timeoutMs: 6000,
   });
 
@@ -777,15 +778,19 @@ export async function generateWeeklyInsightWithAI(entries = [], options = {}) {
 
 /**
  * Keşfet sayfasındaki doğal dil aramalarını ("uyuyamıyorum kafam dolu" gibi)
- * Gemini AI ile en uygun duyguya ve öneri kategorisine eşleştirir.
+ * Gemini AI ile (veya yerel modda kural tabanlı) en uygun duyguya eşleştirir.
  */
 export async function matchDiscoverQueryWithAI(query, options = {}) {
-  const { apiKey = DEFAULT_GEMINI_CONFIG.apiKey, model = DEFAULT_GEMINI_CONFIG.model } = options;
+  const {
+    proxyEndpoint = DEFAULT_GEMINI_CONFIG.proxyEndpoint,
+    model = DEFAULT_GEMINI_CONFIG.model,
+    useAI = true,
+  } = options;
   const trimmed = (query || '').trim();
   if (!trimmed) return null;
 
   const localFallback = analyzeEmotionLocal(trimmed);
-  if (!apiKey) {
+  if (!useAI) {
     return { mood: localFallback.dominant, reason: 'Yerel kelime eşleşmesine göre önerildi.', engine: 'local-rule-based' };
   }
 
@@ -796,7 +801,7 @@ export async function matchDiscoverQueryWithAI(query, options = {}) {
   ].join('\n');
 
   const res = await callGeminiJSON({
-    apiKey,
+    proxyEndpoint,
     model,
     fallbackModel: DEFAULT_GEMINI_CONFIG.fallbackModel,
     prompt,
