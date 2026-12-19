@@ -555,14 +555,14 @@ const weeklyInsightCache = new Map();
 
 /**
  * Sunucu tarafındaki PHP ara katmanı (./api/analyze.php) üzerinden Gemini API'ye
- * zaman aşımı korumalı JSON isteği gönderir. API anahtarı tarayıcıya asla gelmez.
+ * zaman aşımı korumalı istek gönderir. API anahtarı ve sistem istemleri (prompt)
+ * yalnızca sunucuda tutulur; tarayıcıya asla gönderilmez.
  */
 async function callGeminiJSON({
   proxyEndpoint = DEFAULT_GEMINI_CONFIG.proxyEndpoint,
   model,
   fallbackModel,
-  prompt,
-  temperature = 0.7,
+  payloadBody,
   timeoutMs = 12000,
 }) {
   if (typeof window === 'undefined' || typeof fetch === 'undefined') {
@@ -580,9 +580,8 @@ async function callGeminiJSON({
         headers: { 'Content-Type': 'application/json' },
         signal: controller.signal,
         body: JSON.stringify({
+          ...payloadBody,
           model: activeModel,
-          prompt,
-          temperature,
         }),
       });
 
@@ -608,12 +607,6 @@ async function callGeminiJSON({
 /**
  * Gemini API üzerinden (sunucu ara katmanıyla) veya kullanıcı "Sadece Yerel Analiz"
  * seçtiğinde tamamen tarayıcı içinde duygu analizi yapar.
- *
- * Gizlilik & Güvenlik prensipleri:
- * 1) Her çağrıda önce yerel `detectCrisisRisk` + `analyzeEmotionLocal` çalışır.
- * 2) Kriz ifadesi yakalanırsa harici API'ye istek atılmadan doğrudan güvenli destek modu döner.
- * 3) Kullanıcı "Sadece Yerel Analiz" seçtiyse (`useAI: false`) hiçbir veri tarayıcıdan çıkmaz.
- * 4) Önceki günlerin kayıtları harici API'ye gönderilmez; yalnızca kullanıcının o an yazdığı metin analiz edilir.
  */
 export async function analyzeWithAI(text, options = {}) {
   const {
@@ -636,39 +629,15 @@ export async function analyzeWithAI(text, options = {}) {
     return aiAnalysisCache.get(cacheKey);
   }
 
-  const prompt = [
-    'Sen "Duygumca" adlı üniversite öğrencileri için geliştirilmiş, empatik ve yargılamayan bir iyi oluş asistanısın. Kesinlikle tıbbi tanı koymazsın ve terapi yapmazsın.',
-    'Türkçedeki olumsuzluk yapılarını ("hiç kötü geçmedi", "fena değil", "gergin sayılmam") ve günlük bağlamı doğru anla.',
-    preselectedEmotion
-      ? `Kullanıcı arayüzden "${preselectedEmotion}" seçti; ancak metin analizini bundan bağımsız yap, yalnızca metindeki duyguyu tespit et.`
-      : '',
-    'ÖNEMLİ KURAL: Kullanıcının metninde açıkça yazmayan hiçbir şeyi ona yükleme, tek bir cümleden abartılı çıkarımlar veya terapist yorumu yapma (örneğin "Sınavım kötü geçti" cümlesinden "öz-değerini sınava bağlıyor" gibi varsayımlar ASLA üretme). Yorumlarını sadece metindeki ifadeye dayandır ve "belki", "olabilir", "gibi görünüyor" şeklinde temkinli bir dil kullan.',
-    'Sadece geçerli bir JSON nesnesi döndür:',
-    '{',
-    '  "textEmotion": "Mutlu" | "Heyecanlı" | "Sakin" | "Üzgün" | "Kaygılı" | "Öfkeli",',
-    '  "nuanceLabel": "Metindeki duygunun 2-4 kelimelik sade alt tonu (ör. Sınav Sonrası Rahatlama, Kısa Süreli Hayal Kırıklığı)",',
-    '  "secondary": ["en fazla 2 farklı ikincil duygu etiketi"],',
-    '  "intensity": 1-10 arası tam sayı,',
-    '  "matchedPhrases": [{ "phrase": "metinde birebir geçen kısa ifade", "emotion": "duygu adı" }],',
-    '  "cognitivePattern": "Kullanıcının tam olarak yazdığı duruma dayanan, varsayım eklemeyen, belki/olabilir gibi temkinli dille yazılmış 1 cümlelik nazik farkındalık yansıması",',
-    '  "emotionalNeeds": ["Bu duygunun işaret edebileceği 2-3 sade ihtiyaç (ör. Dinlenme, Destek, Anlaşılma)"],',
-    '  "reflectionQuestion": "Kullanıcının kendi duygusunu düşünmesi için metne uygun 1 kısa, açık uçlu soru",',
-    '  "suggestedTitle": "Günlük kaydı için 3-5 kelimelik sade Türkçe başlık",',
-    '  "suggestedTags": ["en fazla 3 kısa Türkçe etiket"],',
-    '  "microStep": "Duruma uygun 1 cümlelik sade, uygulanabilir iyi oluş adımı",',
-    '  "summary": "Yalnızca metindeki ifadeyi yansıtan, abartısız, sıcak ve destekleyici 2-3 cümlelik Türkçe empatik özet"',
-    '}',
-    `Kullanıcının yazdığı metin: """${text}"""`,
-  ]
-    .filter(Boolean)
-    .join('\n');
-
   const result = await callGeminiJSON({
     proxyEndpoint,
     model,
     fallbackModel: DEFAULT_GEMINI_CONFIG.fallbackModel,
-    prompt,
-    temperature: 0.65,
+    payloadBody: {
+      task: 'analyze',
+      text,
+      preselectedEmotion: preselectedEmotion || '',
+    },
     timeoutMs: DEFAULT_GEMINI_CONFIG.timeoutMs,
   });
 
@@ -752,18 +721,14 @@ export async function generateWeeklyInsightWithAI(entries = [], options = {}) {
     return weeklyInsightCache.get(cacheKey);
   }
 
-  const prompt = [
-    'Sen Duygumca iyi oluş asistanısın. Kullanıcının son günlere ait duygu ve yoğunluk özetine bakarak yargılamayan, temkinli, 2 cümlelik Türkçe bir haftalık örüntü yorumu yaz.',
-    'Sadece JSON döndür: { "insight": "2 cümlelik yorum" }',
-    `Kayıt özeti: ${recent.join('; ')}`,
-  ].join('\n');
-
   const res = await callGeminiJSON({
     proxyEndpoint,
     model,
     fallbackModel: DEFAULT_GEMINI_CONFIG.fallbackModel,
-    prompt,
-    temperature: 0.65,
+    payloadBody: {
+      task: 'weekly',
+      entriesSummary: recent.join('; '),
+    },
     timeoutMs: 6000,
   });
 
@@ -794,18 +759,14 @@ export async function matchDiscoverQueryWithAI(query, options = {}) {
     return { mood: localFallback.dominant, reason: 'Yerel kelime eşleşmesine göre önerildi.', engine: 'local-rule-based' };
   }
 
-  const prompt = [
-    'Kullanıcı Keşfet ekranında şu cümleyi arattı. Buna en uygun duygu etiketini ve 1 kısa cümlelik öneri gerekçesini JSON olarak döndür:',
-    '{ "mood": "Mutlu" | "Heyecanlı" | "Sakin" | "Üzgün" | "Kaygılı" | "Öfkeli", "reason": "1 kısa cümle" }',
-    `Arama cümlesi: """${trimmed}"""`,
-  ].join('\n');
-
   const res = await callGeminiJSON({
     proxyEndpoint,
     model,
     fallbackModel: DEFAULT_GEMINI_CONFIG.fallbackModel,
-    prompt,
-    temperature: 0.4,
+    payloadBody: {
+      task: 'discover',
+      query: trimmed,
+    },
     timeoutMs: 5000,
   });
 
