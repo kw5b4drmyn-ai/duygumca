@@ -1427,7 +1427,7 @@ export default function App() {
                   getDaysAgo={getDaysAgo}
                   formatDateTR={formatDateTR}
                   getEmotionMeta={getEmotionMeta}
-                  useAI={user.analysisMode !== 'local'}
+                  useAI={false}
                 />
               </div>
 
