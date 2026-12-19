@@ -5,8 +5,9 @@ Options -Indexes
   Header always set X-Frame-Options "SAMEORIGIN"
   Header always set Referrer-Policy "strict-origin-when-cross-origin"
   Header always set Permissions-Policy "geolocation=(), microphone=(), camera=()"
+  Header always set X-Robots-Tag "noindex, nofollow, noarchive, nosnippet"
 </IfModule>
 
-<FilesMatch "^\.">
+<FilesMatch "(^\.|\.(json|jsx|mjs|md|zip|pptx|bak|log)$)">
   Require all denied
 </FilesMatch>
