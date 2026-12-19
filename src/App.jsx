@@ -168,12 +168,12 @@ const FAQ_ITEMS = [
     a: 'Duygumca, gününüzün nasıl geçtiğini kendi cümlelerinizle paylaşabileceğiniz, ruh hâlinizi takip edebileceğiniz ve duygu durumunuza uygun müzik, film, aktivite ve öz bakım önerileri alabileceğiniz bir duygu ve iyilik hâli asistanıdır.'
   },
   {
-    q: 'Duygu analizi nasıl çalışır?',
-    a: 'Bu sürüm bir Demo Modu olarak çalışmaktadır. Girdiğiniz metin, sunucuya gönderilmeden tarayıcınızda yerel kural tabanlı anahtar kelime analizi ile değerlendirilir ve size baskın duygu, ikincil duygular, yoğunluk tahmini ve öneriler sunulur.'
+    q: 'Duygu analizi nasıl çalışır ve verilerim nereye gider?',
+    a: 'Duygumca iki analiz modu sunar: "Gemini AI" modunda yazdığınız metin (sunucudaki güvenli ara katman üzerinden) Google Gemini API’ye gönderilerek analiz edilir; "Sadece Yerel Analiz" modunda ise hiçbir metin tarayıcınızdan dışarı çıkmaz ve tamamen cihazınızda kural tabanlı değerlendirilir. Kriz/risk ön-filtresi her iki modda da önce tarayıcınızda çalışır.'
   },
   {
     q: 'Günlük kayıtlarım nerede saklanır?',
-    a: 'Demo sürümünde tüm günlük kayıtlarınız, favorileriniz ve profil tercihleriniz yalnızca kendi tarayıcınızın yerel depolama alanında (localStorage) saklanır. Hiçbir özel günlük kaydınız açık izniniz olmadan başkalarıyla paylaşılmaz.'
+    a: 'Tüm günlük kayıtlarınız, favorileriniz, PIN kilidiniz ve profil tercihleriniz yalnızca kendi tarayıcınızın yerel depolama alanında (localStorage) saklanır. Gemini AI modu açıkken yalnızca o an analiz ettiğiniz metin Google Gemini’ye iletilir; geçmiş günlükleriniz gönderilmez.'
   },
   {
     q: 'Favorilerimi nasıl yönetebilirim?',
@@ -470,11 +470,13 @@ export default function App() {
         dailyReminder: true,
         dailyReminderTime: '20:00',
         pdrContact: '',
+        analysisMode: 'ai',
         privacyPublicProfile: false,
         privacySaveLocal: true,
       },
       'moodly_user_v1'
     );
+    if (!loaded.analysisMode) loaded.analysisMode = 'ai';
     // Eski sürümden taşınan sahte yer tutucu PDR bilgisini temizle
     if (loaded.pdrContact && (loaded.pdrContact.includes('pdr@universite.edu.tr') || loaded.pdrContact.includes('000 00 00'))) {
       loaded.pdrContact = '';
@@ -653,7 +655,7 @@ export default function App() {
     try {
       const result = await analyzeWithAI(trimmed, {
         preselectedEmotion: preEmotion,
-        recentContext: entries.slice(0, 3),
+        useAI: user.analysisMode !== 'local',
         bypassCache,
       });
       setAnalysisResult(result);
@@ -669,20 +671,23 @@ export default function App() {
   const saveAnalysisToJournal = () => {
     if (!analysisResult) return;
     const isAI = analysisResult.engine && analysisResult.engine.startsWith('gemini-api');
+    const safeEmotion = analysisResult.dominant || 'Üzgün';
     const smartTitle =
       analysisResult.suggestedTitle && analysisResult.suggestedTitle.trim()
         ? analysisResult.suggestedTitle.trim()
-        : `${analysisResult.dominant} Bir Gün (${formatDateTR(getDaysAgo(0))})`;
+        : analysisResult.isCrisis
+        ? `Zor Bir Gün Notu (${formatDateTR(getDaysAgo(0))})`
+        : `${safeEmotion} Bir Gün (${formatDateTR(getDaysAgo(0))})`;
     const smartTags =
       analysisResult.suggestedTags && analysisResult.suggestedTags.length > 0
         ? analysisResult.suggestedTags
-        : ['analiz', analysisResult.dominant.toLocaleLowerCase('tr-TR')];
+        : ['analiz', safeEmotion.toLocaleLowerCase('tr-TR')];
     const newEntry = {
       id: 'entry-' + Date.now(),
       title: smartTitle,
       date: getDaysAgo(0),
-      emotion: analysisResult.dominant,
-      intensity: analysisResult.intensity,
+      emotion: safeEmotion,
+      intensity: analysisResult.intensity || 10,
       text: analysisResult.originalText,
       tags: smartTags,
       source: isAI ? 'Gemini AI Analizi' : 'Otomatik Analiz',
@@ -700,15 +705,19 @@ export default function App() {
     }
     setIsSuggestingJournal(true);
     try {
-      const res = await analyzeWithAI(trimmed);
+      const res = await analyzeWithAI(trimmed, { useAI: user.analysisMode !== 'local' });
       setJournalForm(prev => ({
         ...prev,
-        title: res.suggestedTitle || prev.title || `${res.dominant} Bir Not`,
+        title: res.suggestedTitle || prev.title || `${res.dominant || 'Günlük'} Notu`,
         emotion: res.dominant || prev.emotion,
         intensity: res.intensity || prev.intensity,
         tags: res.suggestedTags?.length ? res.suggestedTags.join(', ') : prev.tags,
       }));
-      addToast('Gemini AI metnine göre başlık, duygu ve etiket önerdi! ✨');
+      addToast(
+        user.analysisMode !== 'local'
+          ? 'Gemini AI metnine göre başlık, duygu ve etiket önerdi! ✨'
+          : 'Yerel analiz metnine göre başlık ve duygu önerdi!'
+      );
     } finally {
       setIsSuggestingJournal(false);
     }
@@ -718,12 +727,12 @@ export default function App() {
   const handleDiscoverAIMatch = async () => {
     const trimmed = (discoverQuery || '').trim();
     if (!trimmed) {
-      addToast('AI eşleştirmesi için nasıl hissettiğini veya ne aradığını yaz.', 'info');
+      addToast('Eşleştirme için nasıl hissettiğini veya ne aradığını yaz.', 'info');
       return;
     }
     setIsMatchingDiscover(true);
     try {
-      const matched = await matchDiscoverQueryWithAI(trimmed);
+      const matched = await matchDiscoverQueryWithAI(trimmed, { useAI: user.analysisMode !== 'local' });
       if (matched?.mood) {
         setDiscoverMood(matched.mood);
         setDiscoverAIMatch(matched);
@@ -1129,12 +1138,15 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-[#FAF7F5] text-purple-950 font-sans flex flex-col selection:bg-purple-200">
-      {/* ÜST DEMO BİLGİ ŞERİDİ */}
+      {/* ÜST GİZLİLİK VE MOD BİLGİ ŞERİDİ */}
       <div className="bg-purple-900 text-purple-50 text-[11px] sm:text-xs py-1.5 px-4 text-center">
         <span className="inline-flex items-center gap-1.5">
-          <ShieldCheck className="w-3.5 h-3.5 text-pink-300 shrink-0" />
+          <ShieldCheck className="w-3.5 h-3.5 text-pink-300 shrink-0" aria-hidden="true" />
           <span>
-            <strong>Duygumca:</strong> Veriler tarayıcınızda (localStorage) saklanır; kriz güvenliği yerel ön-filtreyle, derin duygu analizi Gemini AI + yerel yedek motorla çalışır.
+            <strong>Duygumca:</strong> Kayıtların tarayıcında (localStorage) saklanır.{' '}
+            {user.analysisMode === 'local'
+              ? 'Şu an Sadece Yerel Analiz modu aktif (hiçbir metin tarayıcıdan çıkmaz).'
+              : 'Gemini AI modu açık: analiz ettiğin metin güvenli ara katman üzerinden Google Gemini’ye gönderilir.'}
           </span>
         </span>
       </div>
@@ -1316,14 +1328,43 @@ export default function App() {
                     className="w-full rounded-2xl border border-purple-100 bg-purple-50/40 p-3.5 text-sm text-purple-950 placeholder:text-purple-600 focus:outline-none focus:ring-2 focus:ring-purple-300 focus:bg-white resize-none"
                   />
                   <div className="flex flex-wrap items-center justify-between gap-3 mt-3">
-                    <span className="text-xs text-purple-800">
-                      Seçili duygu: <strong>{homeEmotion}</strong> · Analiz yerel Demo Modu ile yapılır.
-                    </span>
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Analiz modu seçimi">
+                        <button
+                          type="button"
+                          onClick={() => setUser(prev => ({ ...prev, analysisMode: 'ai' }))}
+                          className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
+                            user.analysisMode !== 'local'
+                              ? 'bg-purple-700 text-white border-purple-700'
+                              : 'bg-purple-50 text-purple-900 border-purple-200 hover:bg-purple-100'
+                          }`}
+                        >
+                          ✨ Gemini AI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setUser(prev => ({ ...prev, analysisMode: 'local' }))}
+                          className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
+                            user.analysisMode === 'local'
+                              ? 'bg-emerald-700 text-white border-emerald-700'
+                              : 'bg-purple-50 text-purple-900 border-purple-200 hover:bg-purple-100'
+                          }`}
+                        >
+                          🔒 Sadece Yerel Analiz
+                        </button>
+                      </div>
+                      <span className="block text-xs text-purple-800">
+                        Seçili duygu: <strong>{homeEmotion}</strong> ·{' '}
+                        {user.analysisMode === 'local'
+                          ? 'Metnin tarayıcıdan dışarı çıkmaz (çevrimdışı yerel analiz).'
+                          : 'Analiz butonuna bastığında yazdığın metin Google Gemini’ye gönderilir.'}
+                      </span>
+                    </div>
                     <button
                       onClick={() => runAnalysis(homeText, homeEmotion)}
                       className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-gradient-to-r from-purple-600 to-pink-500 text-white text-sm font-bold shadow-md hover:opacity-95 transition-opacity"
                     >
-                      <Sparkles className="w-4 h-4" />
+                      <Sparkles className="w-4 h-4" aria-hidden="true" />
                       Duygularımı analiz et
                     </button>
                   </div>
@@ -1339,6 +1380,7 @@ export default function App() {
                   getDaysAgo={getDaysAgo}
                   formatDateTR={formatDateTR}
                   getEmotionMeta={getEmotionMeta}
+                  useAI={user.analysisMode !== 'local'}
                 />
               </div>
 
@@ -1490,7 +1532,10 @@ export default function App() {
                 </p>
               </div>
               <span className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold bg-purple-100 text-purple-900 border border-purple-200">
-                <Sparkles className="w-3.5 h-3.5 text-pink-600" aria-hidden="true" /> Gemini AI Aktif (Hibrit Güvenlik)
+                <Sparkles className="w-3.5 h-3.5 text-pink-600" aria-hidden="true" />{' '}
+                {user.analysisMode === 'local'
+                  ? 'Sadece Yerel Analiz (Çevrimdışı)'
+                  : 'Gemini AI Aktif (Sunucu Korumalı)'}
               </span>
             </div>
 
@@ -1507,9 +1552,38 @@ export default function App() {
                 className="w-full rounded-2xl border border-purple-100 bg-purple-50/40 p-4 text-sm text-purple-950 placeholder:text-purple-600 focus:outline-none focus:ring-2 focus:ring-purple-300 focus:bg-white"
               />
               <div className="flex flex-wrap items-center justify-between gap-3 mt-4">
-                <p className="text-xs text-purple-800">
-                  Duygumca bir terapi veya teşhis uygulaması değildir.
-                </p>
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Analiz modu seçimi">
+                    <button
+                      type="button"
+                      onClick={() => setUser(prev => ({ ...prev, analysisMode: 'ai' }))}
+                      className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
+                        user.analysisMode !== 'local'
+                          ? 'bg-purple-700 text-white border-purple-700'
+                          : 'bg-purple-50 text-purple-900 border-purple-200 hover:bg-purple-100'
+                      }`}
+                    >
+                      ✨ Gemini AI
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setUser(prev => ({ ...prev, analysisMode: 'local' }))}
+                      className={`px-3 py-1 rounded-full text-xs font-bold border transition-colors ${
+                        user.analysisMode === 'local'
+                          ? 'bg-emerald-700 text-white border-emerald-700'
+                          : 'bg-purple-50 text-purple-900 border-purple-200 hover:bg-purple-100'
+                      }`}
+                    >
+                      🔒 Sadece Yerel Analiz
+                    </button>
+                  </div>
+                  <p className="text-xs text-purple-800">
+                    Duygumca bir terapi veya teşhis uygulaması değildir.{' '}
+                    {user.analysisMode === 'local'
+                      ? 'Yerel modda metnin tarayıcıdan dışarı çıkmaz.'
+                      : 'Gemini AI modunda yazdığın metin analiz için Google Gemini’ye gönderilir.'}
+                  </p>
+                </div>
                 <button
                   onClick={() => runAnalysis(homeText, homeEmotion)}
                   disabled={isAnalyzing}
@@ -1525,7 +1599,11 @@ export default function App() {
               <div className="bg-white rounded-3xl p-10 border border-purple-100 text-center">
                 <RefreshCw className="w-8 h-8 text-purple-800 animate-spin mx-auto mb-3" />
                 <p className="font-semibold text-purple-900">Yazdıkların empatik bir dille değerlendiriliyor...</p>
-                <p className="text-xs text-purple-600 mt-1">Yerel demo analiz motoru çalışıyor</p>
+                <p className="text-xs text-purple-800 mt-1">
+                  {user.analysisMode === 'local'
+                    ? 'Sadece Yerel Analiz motoru çalışıyor (veriler tarayıcıda kalır)'
+                    : 'Gemini AI (sunucu korumalı) ile derin analiz yapılıyor'}
+                </p>
               </div>
             )}
 
@@ -1621,7 +1699,8 @@ export default function App() {
 
                 {/* Analiz Özet Kartı */}
                 <div className="bg-gradient-to-br from-purple-50 via-white to-pink-50 rounded-3xl p-6 sm:p-8 border border-purple-100 shadow-sm space-y-6">
-                  {/* 2. Öncelik: "Senin Seçimin" vs "Metinden Çıkan Duygu" net ayrımı */}
+                  {/* 2. Öncelik: "Senin Seçimin" vs "Metinden Çıkan Duygu" net ayrımı (Kriz durumunda duygu/yoğunluk kartları gizlenir) */}
+                  {!analysisResult.isCrisis && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                     <div className="bg-white rounded-2xl p-4 border border-purple-100">
                       <span className="text-xs font-bold text-purple-800 block mb-1">Senin Seçimin</span>
@@ -1686,6 +1765,7 @@ export default function App() {
                       </div>
                     </div>
                   </div>
+                  )}
 
                   {/* 3. ÖNCELİK: Şeffaf Analiz ve Anahtar Kelime Vurgulama */}
                   <div className="bg-white/90 rounded-2xl p-4 sm:p-5 border border-purple-100 space-y-3">
@@ -1763,7 +1843,7 @@ export default function App() {
 
                           {analysisResult.cognitivePattern && (
                             <p className="text-xs sm:text-sm text-purple-950 leading-relaxed">
-                              <strong className="text-purple-900">Düşünce Örüntüsü:</strong> {analysisResult.cognitivePattern}
+                              <strong className="text-purple-900">Farkındalık Yansıması:</strong> {analysisResult.cognitivePattern}
                             </p>
                           )}
 
@@ -2841,8 +2921,51 @@ export default function App() {
                   <ShieldCheck className="w-5 h-5 text-purple-700" aria-hidden="true" /> Gizlilik ve Veri Güvenliği
                 </h2>
                 <p className="text-xs text-purple-800 mt-1">
-                  Tüm verilerin yalnızca tarayıcında saklanır. Dilediğin zaman yedekleyebilir, şifre kilidi koyabilir veya sıfırlayabilirsin.
+                  Günlük kayıtların, favorilerin ve PIN kilidin yalnızca tarayıcında (localStorage) saklanır. Gemini AI modu açıkken yalnızca o an analiz ettiğin metin sunucudaki güvenli ara katman üzerinden Google Gemini’ye gönderilir; "Sadece Yerel Analiz" seçeneğiyle bunu tamamen kapatabilirsin.
                 </p>
+              </div>
+
+              {/* Analiz Modu & Harici AI Veri Paylaşım Tercihi */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-purple-50/60 border border-purple-100 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm font-bold text-purple-950">Duygu Analizi Modu & Veri Paylaşımı</span>
+                  <span className="text-xs font-bold px-2.5 py-1 rounded-full bg-purple-100 text-purple-900">
+                    {user.analysisMode === 'local' ? 'Sadece Yerel Analiz' : 'Gemini AI Aktif'}
+                  </span>
+                </div>
+                <p className="text-xs text-purple-900">
+                  "Sadece Yerel Analiz" seçildiğinde hiçbir metin Google Gemini’ye gönderilmez; analiz tamamen tarayıcında çalışır.
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUser(prev => ({ ...prev, analysisMode: 'ai' }));
+                      addToast('Gemini AI modu etkinleştirildi.');
+                    }}
+                    className={`px-4 py-2 rounded-full text-xs font-bold border transition-colors ${
+                      user.analysisMode !== 'local'
+                        ? 'bg-purple-700 text-white border-purple-700'
+                        : 'bg-white text-purple-900 border-purple-200 hover:bg-purple-100'
+                    }`}
+                  >
+                    ✨ Gemini AI (Metin Google’a gönderilir)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUser(prev => ({ ...prev, analysisMode: 'local' }));
+                      addToast('Sadece Yerel Analiz modu açıldı. Veriler tarayıcıdan çıkmaz.', 'info');
+                    }}
+                    className={`px-4 py-2 rounded-full text-xs font-bold border transition-colors ${
+                      user.analysisMode === 'local'
+                        ? 'bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white text-purple-900 border-purple-200 hover:bg-purple-100'
+                    }`}
+                  >
+                    🔒 Sadece Yerel Analiz (Çevrimdışı)
+                  </button>
+                </div>
               </div>
 
               {/* 4 Haneli Günlük PIN Kilidi */}
