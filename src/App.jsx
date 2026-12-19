@@ -254,6 +254,23 @@ function DuygumcaLogo({ className = 'w-9 h-9' }) {
   );
 }
 
+// 4 haneli PIN kodunu localStorage'da düz metin tutmamak için tuzlanmış özet (hash) üretir
+async function hashPinAsync(pin) {
+  const salted = `duygumca_pin_salt_2026::${pin}`;
+  if (typeof window !== 'undefined' && window.crypto?.subtle) {
+    const buf = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(salted));
+    return Array.from(new Uint8Array(buf))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+  }
+  let h = 2166136261;
+  for (let i = 0; i < salted.length; i++) {
+    h ^= salted.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return `fnv_${(h >>> 0).toString(16)}`;
+}
+
 function ToastContainer({ toasts, onRemove }) {
   return (
     <div className="fixed bottom-4 right-4 z-50 flex flex-col gap-2 max-w-sm w-full pointer-events-none px-4 sm:px-0">
@@ -470,13 +487,13 @@ export default function App() {
         dailyReminder: true,
         dailyReminderTime: '20:00',
         pdrContact: '',
-        analysisMode: 'ai',
+        analysisMode: 'local',
         privacyPublicProfile: false,
         privacySaveLocal: true,
       },
       'moodly_user_v1'
     );
-    if (!loaded.analysisMode) loaded.analysisMode = 'ai';
+    if (!loaded.analysisMode) loaded.analysisMode = 'local';
     // Eski sürümden taşınan sahte yer tutucu PDR bilgisini temizle
     if (loaded.pdrContact && (loaded.pdrContact.includes('pdr@universite.edu.tr') || loaded.pdrContact.includes('000 00 00'))) {
       loaded.pdrContact = '';
@@ -487,16 +504,14 @@ export default function App() {
     loadState('duygumca_search_history_v1', ['yürüyüş', 'sakin', 'müzik'], 'moodly_search_history_v1')
   );
   const [pinConfig, setPinConfig] = useState(() =>
-    loadState('duygumca_pin_v1', { enabled: false, pin: '' }, 'moodly_pin_v1')
+    loadState('duygumca_pin_v1', { enabled: false, pinHash: '' }, 'moodly_pin_v1')
   );
   const [isJournalUnlocked, setIsJournalUnlocked] = useState(
     () => !loadState('duygumca_pin_v1', { enabled: false }, 'moodly_pin_v1').enabled
   );
   const [pinUnlockInput, setPinUnlockInput] = useState('');
   const [pinUnlockError, setPinUnlockError] = useState('');
-  const [pinDraft, setPinDraft] = useState(
-    () => loadState('duygumca_pin_v1', { enabled: false, pin: '' }, 'moodly_pin_v1').pin || ''
-  );
+  const [pinDraft, setPinDraft] = useState('');
 
   // Etkileşim durumları
   const [homeEmotion, setHomeEmotion] = useState('Sakin');
@@ -590,6 +605,30 @@ export default function App() {
   useEffect(() => {
     setProfileForm(user);
   }, [user]);
+
+  // Sağ tık ve kaynak/geliştirici araçları kısayol koruması
+  useEffect(() => {
+    const handleContextMenu = e => {
+      e.preventDefault();
+    };
+    const handleKeyDown = e => {
+      const key = (e.key || '').toUpperCase();
+      const ctrlOrMeta = e.ctrlKey || e.metaKey;
+      if (
+        key === 'F12' ||
+        (ctrlOrMeta && e.shiftKey && ['I', 'J', 'C'].includes(key)) ||
+        (ctrlOrMeta && key === 'U')
+      ) {
+        e.preventDefault();
+      }
+    };
+    document.addEventListener('contextmenu', handleContextMenu);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('contextmenu', handleContextMenu);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, []);
 
   // Toast ekleme
   const addToast = (message, type = 'success') => {
@@ -1042,7 +1081,7 @@ export default function App() {
         setEntries([]);
         setFavorites([]);
         setSearchHistory([]);
-        setPinConfig({ enabled: false, pin: '' });
+        setPinConfig({ enabled: false, pinHash: '' });
         setPinDraft('');
         setIsJournalUnlocked(true);
         setAnalysisResult(null);
@@ -1052,27 +1091,35 @@ export default function App() {
     });
   };
 
-  // 7. Öncelik: 4 haneli günlük PIN kilidi kaydet / kapat / aç
-  const handlePinSave = () => {
+  // 7. Öncelik: 4 haneli günlük PIN kilidi kaydet / kapat / aç (SHA-256 hash ile saklanır)
+  const handlePinSave = async () => {
     if (!/^\d{4}$/.test(pinDraft)) {
       addToast('Lütfen 4 haneli sayısal bir PIN kodu girin.', 'error');
       return;
     }
-    setPinConfig({ enabled: true, pin: pinDraft });
+    const pinHash = await hashPinAsync(pinDraft);
+    setPinConfig({ enabled: true, pinHash });
+    setPinDraft('');
     setIsJournalUnlocked(true);
-    addToast('Günlük ve Geçmiş için 4 haneli PIN kilidi etkinleştirildi! 🔒');
+    addToast('Günlük ve Geçmiş için 4 haneli PIN kilidi güvenli şekilde etkinleştirildi! 🔒');
   };
 
   const handlePinDisable = () => {
-    setPinConfig({ enabled: false, pin: '' });
+    setPinConfig({ enabled: false, pinHash: '' });
     setPinDraft('');
     setIsJournalUnlocked(true);
     addToast('Günlük PIN kilidi kapatıldı.', 'info');
   };
 
-  const handlePinUnlock = e => {
+  const handlePinUnlock = async e => {
     e.preventDefault();
-    if (pinUnlockInput === pinConfig.pin) {
+    const candidateHash = await hashPinAsync(pinUnlockInput);
+    const matchesHash = pinConfig.pinHash && candidateHash === pinConfig.pinHash;
+    const matchesLegacy = pinConfig.pin && pinUnlockInput === pinConfig.pin;
+    if (matchesHash || matchesLegacy) {
+      if (matchesLegacy && !pinConfig.pinHash) {
+        setPinConfig({ enabled: true, pinHash: candidateHash });
+      }
       setIsJournalUnlocked(true);
       setPinUnlockInput('');
       setPinUnlockError('');
@@ -1137,7 +1184,7 @@ export default function App() {
   const GreetingIcon = greeting.icon;
 
   return (
-    <div className="min-h-screen bg-[#FAF7F5] text-purple-950 font-sans flex flex-col selection:bg-purple-200">
+    <div className="min-h-screen bg-[#FAF7F5] text-purple-950 font-sans flex flex-col selection:bg-purple-200 select-none">
       {/* ÜST GİZLİLİK VE MOD BİLGİ ŞERİDİ */}
       <div className="bg-purple-900 text-purple-50 text-[11px] sm:text-xs py-1.5 px-4 text-center">
         <span className="inline-flex items-center gap-1.5">
