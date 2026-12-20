@@ -513,8 +513,8 @@ export default function App() {
   const [pinUnlockError, setPinUnlockError] = useState('');
   const [pinDraft, setPinDraft] = useState('');
 
-  // Etkileşim durumları
-  const [homeEmotion, setHomeEmotion] = useState('Sakin');
+  // Etkileşim durumları (başlangıçta hiçbir duygu seçili değildir)
+  const [homeEmotion, setHomeEmotion] = useState(null);
   const [homeText, setHomeText] = useState('');
   const [analysisResult, setAnalysisResult] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
@@ -1347,7 +1347,7 @@ export default function App() {
                         type="button"
                         role="radio"
                         aria-checked={selected}
-                        onClick={() => setHomeEmotion(emo.id)}
+                        onClick={() => setHomeEmotion(prev => (prev === emo.id ? null : emo.id))}
                         className={`inline-flex items-center gap-2 px-4 py-2.5 rounded-full text-sm font-semibold border transition-all ${
                           selected
                             ? 'bg-purple-700 text-white border-purple-700 shadow-md scale-[1.03]'
@@ -1401,7 +1401,11 @@ export default function App() {
                         </button>
                       </div>
                       <span className="block text-xs text-purple-800">
-                        Seçili duygu: <strong>{homeEmotion}</strong> ·{' '}
+                        {homeEmotion ? (
+                          <>
+                            Seçili duygu: <strong>{homeEmotion}</strong> ·{' '}
+                          </>
+                        ) : null}
                         {user.analysisMode === 'local'
                           ? 'Metnin tarayıcıdan dışarı çıkmaz (çevrimdışı yerel analiz).'
                           : 'Analiz butonuna bastığında yazdığın metin Google Gemini’ye gönderilir.'}
@@ -1487,13 +1491,13 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
                 <div>
                   <h2 className="text-xl font-bold text-purple-950">
-                    “{homeEmotion}” Ruh Hâline Özel Öneriler
+                    {homeEmotion ? `“${homeEmotion}” Ruh Hâline Özel Öneriler` : 'Sana Özel Öneriler'}
                   </h2>
                   <p className="text-sm text-purple-800">Favorilerin ve son kayıtlarınla kişiselleştirilmiş müzik, film, aktivite ve öz bakım fikirleri.</p>
                 </div>
                 <button
                   onClick={() => {
-                    setDiscoverMood(homeEmotion);
+                    setDiscoverMood(homeEmotion || 'Tümü');
                     navigateTo('discover');
                   }}
                   className="inline-flex items-center gap-1.5 text-sm font-semibold text-purple-800 hover:text-purple-950"
@@ -1746,22 +1750,20 @@ export default function App() {
 
                 {/* Analiz Özet Kartı */}
                 <div className="bg-gradient-to-br from-purple-50 via-white to-pink-50 rounded-3xl p-6 sm:p-8 border border-purple-100 shadow-sm space-y-6">
-                  {/* 2. Öncelik: "Senin Seçimin" vs "Metinden Çıkan Duygu" net ayrımı (Kriz durumunda duygu/yoğunluk kartları gizlenir) */}
+                  {/* 2. Öncelik: "Senin Seçimin" (yalnızca seçim yapıldıysa gösterilir) vs "Metinden Çıkan Duygu" */}
                   {!analysisResult.isCrisis && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-                    <div className="bg-white rounded-2xl p-4 border border-purple-100">
-                      <span className="text-xs font-bold text-purple-800 block mb-1">Senin Seçimin</span>
-                      {analysisResult.selectedEmotion ? (
+                  <div className={`grid grid-cols-1 sm:grid-cols-2 ${analysisResult.selectedEmotion ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-4`}>
+                    {analysisResult.selectedEmotion && (
+                      <div className="bg-white rounded-2xl p-4 border border-purple-100">
+                        <span className="text-xs font-bold text-purple-800 block mb-1">Senin Seçimin</span>
                         <div className="flex items-center gap-2">
                           <span className="text-2xl" role="img" aria-label={analysisResult.selectedEmotion}>
                             {getEmotionMeta(analysisResult.selectedEmotion).emoji}
                           </span>
                           <span className="text-lg font-extrabold text-purple-950">{analysisResult.selectedEmotion}</span>
                         </div>
-                      ) : (
-                        <span className="text-sm text-purple-800">Seçim yapılmadı</span>
-                      )}
-                    </div>
+                      </div>
+                    )}
 
                     <div className="bg-white rounded-2xl p-4 border border-purple-100">
                       <span className="text-xs font-bold text-purple-800 block mb-1">Metinden Çıkan Duygu</span>
