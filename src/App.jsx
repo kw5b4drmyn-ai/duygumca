@@ -518,6 +518,7 @@ export default function App() {
   const [homeText, setHomeText] = useState('');
   const [analysisResult, setAnalysisResult] = useState(null);
   const [isAnalyzing, setIsAnalyzing] = useState(false);
+  const [reanalyzeCount, setReanalyzeCount] = useState(0);
   const [isSuggestingJournal, setIsSuggestingJournal] = useState(false);
   const [isMatchingDiscover, setIsMatchingDiscover] = useState(false);
   const [discoverAIMatch, setDiscoverAIMatch] = useState(null);
@@ -689,18 +690,36 @@ export default function App() {
       addToast('Lütfen analiz için gününüzü anlatan birkaç cümle yazın.', 'error');
       return;
     }
+    const nextOffset = bypassCache ? reanalyzeCount + 1 : reanalyzeCount;
+    if (bypassCache) {
+      setReanalyzeCount(nextOffset);
+    }
     setIsAnalyzing(true);
     setActivePage('analyze');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    const startedAt = Date.now();
     try {
       const result = await analyzeWithAI(trimmed, {
         preselectedEmotion: preEmotion,
         useAI: user.analysisMode !== 'local',
         bypassCache,
+        variantOffset: nextOffset,
       });
+      // Yerel modda anlık 0ms sıçrama yerine kullanıcının tepkiyi net görmesi için kısa geçiş
+      const elapsed = Date.now() - startedAt;
+      if (elapsed < 350) {
+        await new Promise(resolve => setTimeout(resolve, 350 - elapsed));
+      }
       setAnalysisResult(result);
+      if (bypassCache) {
+        addToast('Metin yeniden analiz edildi ve özet güncellendi! ✨');
+      }
     } catch {
-      const fallback = analyzeEmotionLocal(trimmed, preEmotion);
+      const fallback = analyzeEmotionLocal(trimmed, preEmotion, nextOffset);
       setAnalysisResult(fallback);
+      if (bypassCache) {
+        addToast('Analiz yerel motorla yenilendi.', 'info');
+      }
     } finally {
       setIsAnalyzing(false);
     }
