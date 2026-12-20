@@ -98,16 +98,16 @@ const TOPIC_REFLECTIONS = [
 /**
  * Duyguya ve metindeki konuya göre çeşitlendirilmiş empatik özet üretir.
  */
-export function buildEmpatheticSummary(emotion, text = '') {
+export function buildEmpatheticSummary(emotion, text = '', variantOffset = 0) {
   const variants = EMOTION_SUMMARIES_VARIANTS[emotion] || EMOTION_SUMMARIES_VARIANTS.Sakin;
   const lower = (text || '').toLocaleLowerCase('tr-TR');
 
-  // Metnin karakter toplamına göre deterministik ama çeşitli varyant seçimi
+  // Metnin karakter toplamına + yeniden analiz sayacına göre çeşitli varyant seçimi
   let hash = 0;
   for (let i = 0; i < lower.length; i++) {
     hash = (hash + lower.charCodeAt(i) * (i + 1)) % 997;
   }
-  const base = variants[hash % variants.length];
+  const base = variants[(hash + variantOffset) % variants.length];
 
   const matchedTopic = TOPIC_REFLECTIONS.find(topic =>
     topic.keywords.some(kw => lower.includes(kw))
@@ -464,7 +464,7 @@ export function getHighlightedTextParts(text, matchedKeywords = []) {
 /**
  * Yerel Kural Tabanlı Otomatik Duygu Analizi Motoru (Demo Modu).
  */
-export function analyzeEmotionLocal(text, preselectedEmotion = null) {
+export function analyzeEmotionLocal(text, preselectedEmotion = null, variantOffset = 0) {
   const trimmed = (text || '').trim();
   const lower = trimmed.toLocaleLowerCase('tr-TR');
 
@@ -514,7 +514,7 @@ export function analyzeEmotionLocal(text, preselectedEmotion = null) {
     ...crisisDetails.matchedTriggers.map(word => ({ word, emotion: 'Destek gerektirebilecek ifade' })),
   ];
 
-  const summary = isCrisis ? CRISIS_SUMMARY : buildEmpatheticSummary(dominant, trimmed);
+  const summary = isCrisis ? CRISIS_SUMMARY : buildEmpatheticSummary(dominant, trimmed, variantOffset);
 
   return {
     dominant,
@@ -615,9 +615,10 @@ export async function analyzeWithAI(text, options = {}) {
     preselectedEmotion = null,
     useAI = true,
     bypassCache = false,
+    variantOffset = 0,
   } = options;
 
-  const localBaseline = analyzeEmotionLocal(text, preselectedEmotion);
+  const localBaseline = analyzeEmotionLocal(text, preselectedEmotion, variantOffset);
 
   // Kriz durumunda veya kullanıcı "Sadece Yerel Analiz" seçtiyse tarayıcıdan veri çıkarma
   if (localBaseline.isCrisis || !useAI) {
